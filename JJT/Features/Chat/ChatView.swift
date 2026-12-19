@@ -12,6 +12,7 @@ struct ChatView: View {
 
     @StateObject private var vm = ChatViewModel()
     @StateObject private var prank = PrankState()
+    @ObservedObject private var bgStore = ChatBackgroundStore.shared
     @Environment(\.dismiss) private var dismiss
 
     @State private var input = ""
@@ -24,8 +25,14 @@ struct ChatView: View {
     @State private var openPacketId: Int64?
     @State private var detailPostId: Int64?
     @State private var peerProfileId: Int64?
-    /// 群设置（仅群聊）
-    @State private var showGroupSettings = false
+    /// 聊天信息页（单聊/群聊）
+    @State private var showChatInfo = false
+    /// 查找聊天内容点击结果后待定位的消息 IM msgId
+    @State private var pendingLocateMsgId: String?
+    /// 要滚动到的消息 localId（由 messageList 内 ScrollViewReader 消费）
+    @State private var scrollTargetId: String?
+    /// 定位后短暂高亮的消息 localId
+    @State private var highlightedMsgId: String?
     /// @ 成员选择器（群聊输入 @ 触发）
     @State private var showAtPicker = false
     /// 群公告全文弹窗
@@ -37,13 +44,26 @@ struct ChatView: View {
 
     private enum PanelKind { case actions, stickers }
 
+    /// 当前会话背景（按会话独立保存，空串=纯暗夜底）
+    private var chatBgPath: String { bgStore.get(peerId) }
+
     var body: some View {
         ZStack {
             Noir.noir.ignoresSafeArea()
             VStack(spacing: 0) {
                 topBar
-                noticeBanner
-                messageList
+                // 聊天背景铺在消息流（含群公告横幅）底下（空=纯暗夜）
+                ZStack {
+                    if !chatBgPath.isEmpty {
+                        ChatBackgroundFill(path: chatBgPath)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    VStack(spacing: 0) {
+                        noticeBanner
+                        messageList
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
                 quoteBar
                 inputBar
                 if panel == .actions { actionPanel }
@@ -151,9 +171,14 @@ struct ChatView: View {
                 UserProfileView(userId: id)
             }
         }
-        // 群设置（仅群聊）
-        .fullScreenCover(isPresented: $showGroupSettings) {
-            GroupSettingsView(imGroupId: peerId)
+        // 聊天信息（单聊：资料/发起群聊/开关/查找/背景；群聊：信息入口 + 既有群管理衔接）
+        .fullScreenCover(isPresented: $showChatInfo, onDismiss: { locatePendingMessage() }) {
+            ChatInfoView(
+                peerId: peerId,
+                title: title ?? vm.peerName ?? (isGroup ? "群聊" : ""),
+                isGroup: isGroup,
+                onLocateMessage: { msgId in pendingLocateMsgId = msgId }
+            )
         }
         .onChange(of: photoItem) { _, item in sendPickedImage(item) }
         // 群聊输入 @ 唤起成员选择器（对齐安卓）
@@ -174,6 +199,23 @@ struct ChatView: View {
 
     /// 官方号（1001 荆棘兔/1002 客服/1003 VIP客服）只能聊天：无个人中心入口、不能加好友、不能送礼
     private var isOfficialPeer: Bool { !isGroup && jjtIsOfficialUserId(Int64(peerId)) }
+
+    /// 查找聊天内容选中结果返回后：必要时补拉更早历史，滚动定位并短暂高亮
+    private func locatePendingMessage() {
+        guard let msgId = pendingLocateMsgId else { return }
+        pendingLocateMsgId = nil
+        Task {
+            if let localId = await vm.ensureMessageLoaded(msgId: msgId) {
+                scrollTargetId = localId
+                highlightedMsgId = localId
+                DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) {
+                    if highlightedMsgId == localId { highlightedMsgId = nil }
+                }
+            } else {
+                jjtShowToast("未找到该消息")
+            }
+        }
+    }
 
     // MARK: - 顶栏
 
@@ -211,22 +253,20 @@ struct ChatView: View {
                     }
                 }
                 Spacer()
+                // 聊天信息入口（单聊/群聊均为横排省略号，对齐安卓 ChatHeader MoreHoriz）
+                Button { showChatInfo = true } label: {
+                    Image(systemName: "ellipsis")
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.7))
+                        .frame(width: 34, height: 34)
+                        .background(Color.white.opacity(0.05))
+                        .clipShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isGroup ? "群聊信息" : "聊天信息")
                 // 单聊：加好友入口（非好友场景，对齐安卓 ChatScreen 顶栏；官方号不提供）
                 if !isGroup, !isOfficialPeer {
                     FriendApplyButton(targetUserId: Int64(peerId))
-                }
-                // 群设置入口（仅群聊，对齐安卓 ChatScreen 顶栏）
-                if isGroup {
-                    Button { showGroupSettings = true } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 15))
-                            .foregroundStyle(Noir.gold.opacity(0.75))
-                            .frame(width: 34, height: 34)
-                            .background(Color.white.opacity(0.05))
-                            .clipShape(Circle())
-                            .overlay(Circle().stroke(Noir.hairlineGold, lineWidth: 1))
-                    }
-                    .buttonStyle(.plain)
                 }
             }
             .padding(.horizontal, 16)
@@ -339,6 +379,13 @@ struct ChatView: View {
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
             }
+            .onChange(of: scrollTargetId) { _, target in
+                guard let target else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                    withAnimation { proxy.scrollTo(target, anchor: .center) }
+                    scrollTargetId = nil
+                }
+            }
             .onChange(of: vm.messages.last?.localId) { _, last in
                 // 新消息（尾部追加）才滚到底；加载更早历史（头部前插）last 不变，不打扰阅读位置
                 guard let last else { return }
@@ -399,6 +446,10 @@ struct ChatView: View {
             if !msg.isMine { Spacer(minLength: 40) }
         }
         .frame(maxWidth: .infinity, alignment: msg.isMine ? .trailing : .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(highlightedMsgId == msg.localId ? Noir.gold.opacity(0.12) : Color.clear)
+        )
         .contentShape(Rectangle())
         .onLongPressGesture { quote = msg }
     }

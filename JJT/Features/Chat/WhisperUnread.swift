@@ -21,6 +21,7 @@ final class WhisperUnreadCenter: ObservableObject {
         // 未读变化 / 会话变化 / 新消息 / 断线重连与回前台 / 被踢需重登 → 重算
         for name in [Notification.Name.jjtIMUnreadChanged,
                      .jjtIMDataRefresh,
+                     .jjtIMConversationLocalChanged,
                      .jjtIMNewMessage,
                      .jjtIMNeedRelogin] {
             NotificationCenter.default.addObserver(
@@ -54,6 +55,11 @@ final class WhisperUnreadCenter: ObservableObject {
             } else if let uid = conv.userID, jjtIsOfficialUserId(Int64(uid)) {
                 continue // 官方号不计角标
             }
+            let convId = conv.conversationID ?? (isGroup
+                ? "group_\(conv.groupID ?? "")"
+                : "c2c_\(conv.userID ?? "")")
+            // 免打扰会话不计入底部角标（SDK recvOpt + 本地覆盖，对齐安卓）
+            if conv.recvOpt.rawValue == 2 || ChatMuteStore.isMuted(convId) { continue }
             total += Int(conv.unreadCount)
         }
         count = total

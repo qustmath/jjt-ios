@@ -200,6 +200,11 @@ struct ConversationListView: View {
                 }
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
+                    if conv.pinned {
+                        Image(systemName: "pin.fill")
+                            .font(.system(size: 9))
+                            .foregroundStyle(Noir.gold)
+                    }
                     Text(conv.showName)
                         .font(.system(size: 14.5, weight: .semibold))
                         .foregroundStyle(Noir.ivory)
@@ -214,6 +219,11 @@ struct ConversationListView: View {
                                                        startPoint: .leading, endPoint: .trailing))
                             .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
+                    if conv.isMuted {
+                        Image(systemName: "bell.slash.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.35))
+                    }
                     Spacer()
                     Text(conv.timeText)
                         .font(.system(size: 10))
@@ -226,13 +236,18 @@ struct ConversationListView: View {
                         .lineLimit(1)
                     Spacer()
                     if conv.unreadCount > 0 {
-                        Text("\(min(conv.unreadCount, 99))")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 2)
-                            .background(Noir.crimson)
-                            .clipShape(Capsule())
+                        if conv.isMuted {
+                            // 免打扰会话不显示红色数字角标，用静音图标代替（对齐安卓）
+                            ZStack {
+                                Circle().fill(Noir.noir2)
+                                Image(systemName: "bell.slash.fill")
+                                    .font(.system(size: 8))
+                                    .foregroundStyle(.white.opacity(0.5))
+                            }
+                            .frame(width: 18, height: 18)
+                        } else {
+                            CountBadge(count: conv.unreadCount, background: Noir.crimson)
+                        }
                     }
                 }
             }
@@ -267,6 +282,8 @@ struct ConversationItem: Identifiable {
     var unreadCount: Int
     var timeText: String
     var pinned: Bool
+    /// 免打扰（SDK recvOpt=2 或本地覆盖）
+    var isMuted: Bool = false
     /// 官方号（1001 荆棘兔 / 1002 客服 / 1003 VIP客服）
     var isOfficial: Bool = false
     // 头像框（后端补全）
@@ -288,20 +305,22 @@ final class ConversationListViewModel: ObservableObject {
     @Published var isLoading = false
 
     private var started = false
-    private var refreshObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
 
     deinit {
-        if let refreshObserver { NotificationCenter.default.removeObserver(refreshObserver) }
+        observers.forEach { NotificationCenter.default.removeObserver($0) }
     }
 
     /// 进入密语 tab：登录 IM（若未登录）并加载会话；监听数据刷新信号
     func start() {
         if !started {
             started = true
-            refreshObserver = NotificationCenter.default.addObserver(
-                forName: .jjtIMDataRefresh, object: nil, queue: .main
-            ) { [weak self] _ in
-                Task { @MainActor in await self?.load() }
+            for name in [Notification.Name.jjtIMDataRefresh, .jjtIMConversationLocalChanged] {
+                observers.append(NotificationCenter.default.addObserver(
+                    forName: name, object: nil, queue: .main
+                ) { [weak self] _ in
+                    Task { @MainActor in await self?.load() }
+                })
             }
         }
         Task { await ensureLoginAndLoad() }
@@ -345,8 +364,10 @@ final class ConversationListViewModel: ObservableObject {
                           gid != currentVoiceRoomGroup else { return nil }
                 }
                 let lastMsg = Self.lastMessageText(conv.lastMessage)
+                let convId = conv.conversationID ?? (isGroup ? "group_\(conv.groupID ?? "")" : "c2c_\(conv.userID ?? "")")
+                let muted = conv.recvOpt.rawValue == 2 || ChatMuteStore.isMuted(convId)
                 return ConversationItem(
-                    id: conv.conversationID ?? (isGroup ? "group_\(conv.groupID ?? "")" : "c2c_\(conv.userID ?? "")"),
+                    id: convId,
                     peerId: isGroup ? (conv.groupID ?? "") : (conv.userID ?? ""),
                     isGroup: isGroup,
                     showName: conv.showName ?? "",
@@ -354,7 +375,8 @@ final class ConversationListViewModel: ObservableObject {
                     lastMessage: lastMsg,
                     unreadCount: Int(conv.unreadCount),
                     timeText: Self.timeText(conv.lastMessage?.timestamp),
-                    pinned: conv.isPinned
+                    pinned: conv.isPinned,
+                    isMuted: muted
                 )
             }
             // 官方号会话始终显示（无 IM 会话时补一条空会话）

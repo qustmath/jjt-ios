@@ -238,20 +238,55 @@ final class ChatViewModel: ObservableObject {
     /// 滚动到顶加载更早（前插去重，不打扰阅读位置）
     func loadMoreHistory() {
         guard !isLoadingMore, hasMoreHistory else { return }
+        Task { await loadOlderPage() }
+    }
+
+    /// 拉取一页更早历史；返回是否可能还有更早消息
+    @discardableResult
+    private func loadOlderPage() async -> Bool {
+        guard !isLoadingMore, hasMoreHistory else { return false }
         isLoadingMore = true
-        Task {
-            let raws = isGroup
-                ? await ImManager.shared.groupHistory(groupId: peerId, lastMsg: oldestRawMsg)
-                : await ImManager.shared.c2cHistory(peerId: peerId, lastMsg: oldestRawMsg)
-            oldestRawMsg = raws.last ?? oldestRawMsg
-            let parsed = parseMessages(raws)
-            let existingIds = Set(messages.compactMap(\.msgId))
-            let olderOnly = parsed.filter { $0.msgId == nil || !existingIds.contains($0.msgId!) }
-            messages = olderOnly + messages
-            hasMoreHistory = raws.count >= 20
-            isLoadingMore = false
-            await enrichSenders()
+        let raws = isGroup
+            ? await ImManager.shared.groupHistory(groupId: peerId, lastMsg: oldestRawMsg)
+            : await ImManager.shared.c2cHistory(peerId: peerId, lastMsg: oldestRawMsg)
+        oldestRawMsg = raws.last ?? oldestRawMsg
+        let parsed = parseMessages(raws)
+        let existingIds = Set(messages.compactMap(\.msgId))
+        let olderOnly = parsed.filter { $0.msgId == nil || !existingIds.contains($0.msgId!) }
+        messages = olderOnly + messages
+        hasMoreHistory = raws.count >= 20
+        isLoadingMore = false
+        await enrichSenders()
+        return hasMoreHistory
+    }
+
+    /// 查找聊天内容点击结果后定位：若目标消息还在更早历史里，按页加载直到找到（上限 15 页 / 300 条）
+    /// 返回该消息在本页的 localId（可直接 scrollTo）
+    func ensureMessageLoaded(msgId: String) async -> String? {
+        if let m = messages.first(where: { $0.msgId == msgId }) { return m.localId }
+        // 等首屏历史加载完成（极端情况下刚进聊天就打开查找）
+        var waited = 0
+        while isLoading && waited < 20 {
+            try? await Task.sleep(nanoseconds: 100_000_000)
+            waited += 1
         }
+        if let m = messages.first(where: { $0.msgId == msgId }) { return m.localId }
+        var pages = 0
+        var waitTicks = 0
+        while hasMoreHistory && pages < 15 {
+            if isLoadingMore {
+                waitTicks += 1
+                if waitTicks > 50 { break }
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                continue
+            }
+            waitTicks = 0
+            let more = await loadOlderPage()
+            pages += 1
+            if let m = messages.first(where: { $0.msgId == msgId }) { return m.localId }
+            if !more { break }
+        }
+        return messages.first(where: { $0.msgId == msgId })?.localId
     }
 
     // MARK: - 消息解析

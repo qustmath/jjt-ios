@@ -9,8 +9,31 @@ extension Notification.Name {
     static let jjtIMUnreadChanged = Notification.Name("jjtIMUnreadChanged")
     /// 断线重连/回前台 → 各页重拉数据（对齐安卓 dataRefreshSignal）
     static let jjtIMDataRefresh = Notification.Name("jjtIMDataRefresh")
+    /// 本地会话状态变更：免打扰/置顶等操作成功后通知列表与底部角标重算（对齐安卓 conversationLocalChanged）
+    static let jjtIMConversationLocalChanged = Notification.Name("jjtIMConversationLocalChanged")
     /// 被踢下线 / userSig 过期 → 需重新登录 IM
     static let jjtIMNeedRelogin = Notification.Name("jjtIMNeedRelogin")
+}
+
+/// 本地免打扰覆盖（对齐安卓 MessageHomeStore.mutedIds 兜底）：
+/// 腾讯 C2C 会话的 recvOpt 实测不一定同步为 2，设置成功时落本地，
+/// 列表/角标用「SDK 状态 ∪ 本地集合」判定。
+enum ChatMuteStore {
+    private static let key = "jjt_chat_muted_ids"
+
+    static func mutedIds() -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+    }
+
+    static func isMuted(_ convId: String) -> Bool {
+        mutedIds().contains(convId)
+    }
+
+    static func setMuted(_ convId: String, _ muted: Bool) {
+        var ids = mutedIds()
+        if muted { ids.insert(convId) } else { ids.remove(convId) }
+        UserDefaults.standard.set(Array(ids), forKey: key)
+    }
 }
 
 /// 腾讯 IM SDK 管理器（单例，对齐安卓 ImManager）
@@ -77,6 +100,18 @@ final class ImManager: NSObject {
         }
     }
 
+    /// 本地会话状态变更广播（列表/角标重算）
+    func notifyConversationLocalChanged() {
+        NotificationCenter.default.post(name: .jjtIMConversationLocalChanged, object: nil)
+    }
+
+    /// 确保 IM 已登录（未登录则用后端 userSig 登录一次）
+    func ensureLoggedIn() async throws {
+        if isLoggedIn { return }
+        let sig = try await ImAPI.userSig(userId: TokenManager.shared.userId ?? 0)
+        try await initAndLogin(userSig: userSig)
+    }
+
     func logout() {
         V2TIMManager.sharedInstance().logout {} fail: { (_, _: String?) in }
         isLoggedIn = false
@@ -135,9 +170,55 @@ final class ImManager: NSObject {
     func pinConversation(_ conversationID: String, pinned: Bool) async throws {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             V2TIMManager.sharedInstance().pinConversation(conversationID: conversationID, isPinned: pinned) {
+                DispatchQueue.main.async {
+                    NotificationCenter.default.post(name: .jjtIMConversationLocalChanged, object: nil)
+                }
                 cont.resume()
             } fail: { code, msg in
                 cont.resume(throwing: APIError.business(code: Int(code), message: msg ?? "操作失败"))
+            }
+        }
+    }
+
+    /// 读取会话状态：置顶 / 免打扰（SDK 会话对象是真相源，CS 端叠加本地覆盖）
+    func conversationFlags(conversationID: String) async -> (pinned: Bool, muted: Bool) {
+        guard let list = try? await conversationList() else { return (false, false) }
+        let conv = list.first { conv in
+            if let id = conv.conversationID, id == conversationID { return true }
+            let fallback = conv.type == .GROUP
+                ? "group_\(conv.groupID ?? "")"
+                : "c2c_\(conv.userID ?? "")"
+            return fallback == conversationID
+        }
+        guard let conv else { return (false, false) }
+        return (conv.isPinned, conv.recvOpt.rawValue == 2)
+    }
+
+    /// 设置免打扰（对齐安卓 ImManager.setMute）：
+    /// C2C 用 setC2CReceiveMessageOpt，群聊用 setGroupReceiveMessageOpt；opt=2 接收但不推送。
+    func setMute(peerId: String, isGroup: Bool, muted: Bool) async -> Bool {
+        guard let opt = V2TIMReceiveMessageOpt(rawValue: muted ? 2 : 0) else { return false }
+        if isGroup {
+            return await withCheckedContinuation { cont in
+                V2TIMManager.sharedInstance().setGroupReceiveMessageOpt(groupID: peerId, opt: opt) {
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .jjtIMConversationLocalChanged, object: nil)
+                    }
+                    cont.resume(returning: true)
+                } fail: { _, _ in
+                    cont.resume(returning: false)
+                }
+            }
+        } else {
+            return await withCheckedContinuation { cont in
+                V2TIMManager.sharedInstance().setC2CReceiveMessageOpt(userIDList: [peerId], opt: opt) {
+                    DispatchQueue.main.async {
+                        NotificationCenter.default.post(name: .jjtIMConversationLocalChanged, object: nil)
+                    }
+                    cont.resume(returning: true)
+                } fail: { _, _ in
+                    cont.resume(returning: false)
+                }
             }
         }
     }

@@ -35,13 +35,15 @@ struct FollowUser: Decodable, Identifiable {
     let vipLevel: String?
     let vipLevelColor: String?
     let levelInTier: Int?
+    /// 星标圈友（通讯录置顶；聊天信息页「星标圈友」开关读取）
+    let starred: Bool?
 
     var id: Int64 { userId }
 
     // createTime 是 LocalDateTime → 后端序列化为毫秒时间戳数字，需宽容解码（与红包同款）
     private enum CodingKeys: String, CodingKey {
         case userId, nickname, avatar, mark, isMutual, createTime
-        case avatarFrame, avatarFrameScale, vipLevel, vipLevelColor, levelInTier
+        case avatarFrame, avatarFrameScale, vipLevel, vipLevelColor, levelInTier, starred
     }
 
     init(from decoder: Decoder) throws {
@@ -57,6 +59,7 @@ struct FollowUser: Decodable, Identifiable {
         vipLevel = try c.decodeIfPresent(String.self, forKey: .vipLevel)
         vipLevelColor = try c.decodeIfPresent(String.self, forKey: .vipLevelColor)
         levelInTier = try c.decodeIfPresent(Int.self, forKey: .levelInTier)
+        starred = try c.decodeIfPresent(Bool.self, forKey: .starred)
     }
 }
 
@@ -144,6 +147,13 @@ extension FollowAPI {
     /// 好友列表（互关）
     static func friends() async throws -> FollowPage {
         try await APIClient.shared.get("app-api/member/follow/friends")
+    }
+
+    /// 星标/取消星标圈友（通讯录置顶，对齐安卓 FollowApi.star）
+    static func star(userId: Int64, starred: Bool) async throws -> Bool {
+        try await APIClient.shared.put("app-api/member/follow/star", query: [
+            "targetUserId": String(userId), "starred": String(starred)
+        ])
     }
 
     // ---- 好友申请 ----

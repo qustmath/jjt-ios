@@ -157,6 +157,35 @@ struct RedPacketClaim: Decodable, Identifiable {
     }
 }
 
+// MARK: - 聊天配置 API（对齐安卓 ChatConfigApi）
+
+/// 聊天背景预制图：url 为空串 = 纯暗夜底
+struct ChatBackgroundPreset: Decodable {
+    let name: String
+    let url: String
+
+    init(name: String, url: String) {
+        self.name = name
+        self.url = url
+    }
+
+    private enum CodingKeys: String, CodingKey { case name, url }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decodeIfPresent(String.self, forKey: .name) ?? ""
+        // 后台 JSON 可能省略 url 或给 null，按空串（暗夜默认底）处理
+        url = try c.decodeIfPresent(String.self, forKey: .url) ?? ""
+    }
+}
+
+enum ChatConfigAPI {
+    /// 聊天背景预制图；配置缺失时服务端返回内置默认（name=暗夜默认, url=""）
+    static func backgroundPresets() async throws -> [ChatBackgroundPreset] {
+        try await APIClient.shared.get("app-api/im/chat/background-presets")
+    }
+}
+
 /// 钱包类型展示名
 func walletTypeLabel(_ walletType: String?) -> String {
     walletType == "radish_coin" ? "萝贝" : "兔币"

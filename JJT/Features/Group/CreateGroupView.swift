@@ -7,6 +7,8 @@ struct CreateGroupView: View {
     var onBack: (() -> Void)? = nil
     /// 创建成功回调（imGroupId, name），默认 nil 时内部打开聊天页
     var onCreated: ((_ imGroupId: String, _ name: String) -> Void)? = nil
+    /// 从单聊「发起群聊」进入时预选当前聊天对象（对齐安卓 initialMemberIds）
+    var initialMemberIds: Set<Int64> = []
 
     @StateObject private var vm = CreateGroupViewModel()
     @Environment(\.dismiss) private var dismiss
@@ -32,7 +34,10 @@ struct CreateGroupView: View {
             }
         }
         .jjtPageGestures()
-        .onAppear { vm.load() }
+        .onAppear {
+            vm.preselect(initialMemberIds)
+            vm.load()
+        }
         .alert("提示", isPresented: Binding(
             get: { vm.error != nil },
             set: { if !$0 { vm.clearError() } }
@@ -269,6 +274,12 @@ final class CreateGroupViewModel: ObservableObject {
     func toggle(_ userId: Int64) {
         if selectedIds.contains(userId) { selectedIds.remove(userId) }
         else { selectedIds.insert(userId) }
+    }
+
+    /// 从单聊「发起群聊」进入时预选当前聊天对象
+    func preselect(_ userIds: Set<Int64>) {
+        guard !userIds.isEmpty else { return }
+        selectedIds.formUnion(userIds)
     }
 
     func create() {
