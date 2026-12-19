@@ -282,9 +282,26 @@ struct WalletHomeView: View {
             Spacer()
             Text(order.statusText)
                 .font(.system(size: 11))
-                .foregroundStyle(order.status == "SUCCESS" ? Noir.goldLight.opacity(0.9) : Noir.crimsonHot)
+                .foregroundStyle(withdrawStatusColor(order))
         }
         .padding(.vertical, 14)
+    }
+
+    /// 提现状态配色（对齐安卓 WithdrawListScreen：退汇/退款优先橙、成功绿、失败橙、处理中琥珀、待处理灰）
+    private func withdrawStatusColor(_ order: WithdrawOrder) -> Color {
+        if order.manualStatus == "REVERT_PENDING" || order.manualStatus == "REFUND_PENDING" {
+            return Color(red: 0xFF/255, green: 0x70/255, blue: 0x43/255)
+        }
+        switch order.status {
+        case "SUCCESS":
+            return Color(red: 0x66/255, green: 0xBB/255, blue: 0x6A/255)
+        case "FAILED":
+            return Color(red: 0xFF/255, green: 0x70/255, blue: 0x43/255)
+        case "PROCESSING":
+            return Color(red: 0xFF/255, green: 0xB3/255, blue: 0x00/255)
+        default:
+            return Color(red: 0x8C/255, green: 0x8C/255, blue: 0x8C/255)
+        }
     }
 
     // MARK: - 通用

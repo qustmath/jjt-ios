@@ -130,6 +130,7 @@ struct WithdrawConfig: Decodable {
     let maxSingleAmount: Int64?     // 单笔上限（分，0=不限）
     let maxDailyCount: Int?         // 日最大次数
     let maxMonthlyAmount: Int64?    // 月上限（分）
+    let signRequired: Bool?         // 是否需要先签约（云账户渠道未签时为 true）
 
     /// 试算：税费 + 单笔费（分），与服务端 calcTaxFee 同公式（向下取整）
     func feeOf(_ amountCent: Int64) -> Int64 {
@@ -137,6 +138,44 @@ struct WithdrawConfig: Decodable {
         let tax = Int64((Double(amountCent) * rate).rounded(.down))
         return tax + (fixedFee ?? 0)
     }
+}
+
+/// 云账户签约状态（对齐安卓 YzhSignStatus）：required=还需签约，signed=已签约
+/// 渠道原始 status：0 未签约 / 1 已签约 / 2 已解约（解约后 required=true，需重新签约）
+struct YzhSignStatus: Decodable {
+    let required: Bool?
+    let signed: Bool?
+    let status: Int?
+    let signedAt: String?
+
+    enum CodingKeys: String, CodingKey {
+        case required, signed, status, signedAt
+    }
+
+    init(required: Bool? = nil, signed: Bool? = nil, status: Int? = nil, signedAt: String? = nil) {
+        self.required = required
+        self.signed = signed
+        self.status = status
+        self.signedAt = signedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        required = try c.decodeIfPresent(Bool.self, forKey: .required)
+        signed = try c.decodeIfPresent(Bool.self, forKey: .signed)
+        status = try c.decodeIfPresent(Int.self, forKey: .status)
+        if c.contains(.signedAt) {
+            signedAt = try c.decodeLenientString(forKey: .signedAt)
+        } else {
+            signedAt = nil
+        }
+    }
+}
+
+/// 获取 H5 签约页地址的响应（对齐安卓 YzhSignUrl）：signed=true 表示已签约且 url 为空
+struct YzhSignUrlResp: Decodable {
+    let signed: Bool?
+    let url: String?
 }
 
 struct WithdrawOrder: Decodable, Identifiable {
@@ -148,11 +187,48 @@ struct WithdrawOrder: Decodable, Identifiable {
     let failReason: String?
     let createTime: String?
     let completedAt: String?
+    let payoutChannel: String?
+    let thirdPartyStatus: String?
+    let suspended: Bool?
+    let manualStatus: String?  // REVERT_PENDING退汇 / REFUND_PENDING退款 等
 
+    enum CodingKeys: String, CodingKey {
+        case id, amount, fee, actualAmount, status, failReason
+        case createTime, completedAt, payoutChannel, thirdPartyStatus, suspended, manualStatus
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(Int64.self, forKey: .id)
+        amount = try c.decodeIfPresent(Int64.self, forKey: .amount)
+        fee = try c.decodeIfPresent(Int64.self, forKey: .fee)
+        actualAmount = try c.decodeIfPresent(Int64.self, forKey: .actualAmount)
+        status = try c.decodeIfPresent(String.self, forKey: .status)
+        failReason = try c.decodeIfPresent(String.self, forKey: .failReason)
+        // 后端 LocalDateTime 序列化为毫秒时间戳数字，宽容解码为字符串（字段缺失不报错）
+        if c.contains(.createTime) {
+            createTime = try c.decodeLenientString(forKey: .createTime)
+        } else {
+            createTime = nil
+        }
+        if c.contains(.completedAt) {
+            completedAt = try c.decodeLenientString(forKey: .completedAt)
+        } else {
+            completedAt = nil
+        }
+        payoutChannel = try c.decodeIfPresent(String.self, forKey: .payoutChannel)
+        thirdPartyStatus = try c.decodeIfPresent(String.self, forKey: .thirdPartyStatus)
+        suspended = try c.decodeIfPresent(Bool.self, forKey: .suspended)
+        manualStatus = try c.decodeIfPresent(String.self, forKey: .manualStatus)
+    }
+
+    /// 状态中文（对齐安卓 WithdrawOrder.statusText：退汇/退款/挂单优先展示）
     var statusText: String {
+        if manualStatus == "REVERT_PENDING" { return "已退汇" }
+        if manualStatus == "REFUND_PENDING" { return "已退款" }
         switch status {
         case "PENDING": return "待处理"
-        case "PROCESSING": return "处理中"
+        case "PROCESSING": return suspended == true ? "银行处理中" : "打款中"
         case "SUCCESS": return "已到账"
         case "FAILED": return "失败"
         default: return "未知"
@@ -184,12 +260,28 @@ enum WithdrawAPI {
     static func config() async throws -> WithdrawConfig {
         try await APIClient.shared.get("app-api/member/withdraw/config")
     }
+
+    /// 云账户签约状态；refresh=true 强制向渠道复查（签约回跳后用）
+    static func signStatus(refresh: Bool? = nil) async throws -> YzhSignStatus {
+        var query: [String: String]?
+        if let refresh { query = ["refresh": refresh ? "true" : "false"] }
+        return try await APIClient.shared.get("app-api/member/withdraw/sign/status", query: query)
+    }
+
+    /// 获取 H5 签约页地址（已签约时 signed=true 且 url 为空）
+    static func signUrl() async throws -> YzhSignUrlResp {
+        try await APIClient.shared.post("app-api/member/withdraw/sign/url", query: [:])
+    }
 }
 
 // MARK: - 支付密码
 
 /// 后端错误码：未设置支付密码
 let PAY_PASSWORD_NOT_SET_CODE = 1004021000
+/// 后端错误码：提现未签约（WITHDRAW_SIGN_REQUIRED）
+let WITHDRAW_SIGN_REQUIRED_CODE = 1004017011
+/// 云账户 4509：收款账号与签约收款账号不一致（需重新签约）
+let YZH_BANK_CARD_MISMATCH_CODE = 4509
 
 struct PayPasswordStatus: Decodable {
     let hasPayPassword: Bool?
