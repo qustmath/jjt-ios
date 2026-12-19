@@ -253,12 +253,12 @@ struct ChatInfoView: View {
             VStack(spacing: 4) {
                 ZStack {
                     RoundedRectangle(cornerRadius: 16)
-                        .fill(Noir.crimsonDeep.opacity(0.15))
+                        .fill(jjtColor(0x8B0A1E, opacity: 0x26 / 255))
                     RoundedRectangle(cornerRadius: 16)
-                        .strokeBorder(Noir.gold.opacity(0.45),
+                        .strokeBorder(jjtColor(0xC9A45C, opacity: 0x73 / 255),
                                       style: StrokeStyle(lineWidth: 1, dash: [5, 4]))
                     Image(systemName: "plus")
-                        .font(.system(size: 24, weight: .medium))
+                        .font(.system(size: 27, weight: .medium))
                         .foregroundStyle(jjtColor(0xD5B36A))
                 }
                 .frame(width: 64, height: 64)
@@ -266,8 +266,8 @@ struct ChatInfoView: View {
                     .font(.system(size: 14))
                     .foregroundStyle(jjtColor(0xD5B36A))
             }
-            .padding(.horizontal, 4)
-            .padding(.vertical, 2)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
         }
         .buttonStyle(.plain)
     }
@@ -330,7 +330,7 @@ struct ChatInfoView: View {
 
     private func memberCell(_ member: GroupMember) -> some View {
         let myId = TokenManager.shared.userId ?? 0
-        return VStack(spacing: 3) {
+        return VStack(spacing: 0) {
             ZStack {
                 AppAvatar(url: member.avatar, size: 42,
                           frameURL: member.avatarFrame,
@@ -339,12 +339,14 @@ struct ChatInfoView: View {
             }
             .frame(width: 46, height: 46)
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Noir.gold.opacity(0.3), lineWidth: 1))
+            Spacer().frame(height: 3)
             Text(member.nickname ?? "用户\(member.userId)")
                 .font(.system(size: 9))
                 .foregroundStyle(.white.opacity(0.55))
                 .lineLimit(1)
             if let levelName = member.levelName,
                !levelName.trimmingCharacters(in: .whitespaces).isEmpty {
+                Spacer().frame(height: 1)
                 Text("\(levelName) · Lv.\(member.levelNum ?? 1)")
                     .font(.system(size: 8))
                     .foregroundStyle(Noir.tierColor(member.levelColor))
@@ -389,7 +391,7 @@ struct ChatInfoView: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "square.and.arrow.up")
-                    .font(.system(size: 13))
+                    .font(.system(size: 15))
                     .foregroundStyle(Noir.goldLight)
                 Text("分享群聊")
                     .font(.system(size: 12))
@@ -540,7 +542,7 @@ struct ChatInfoView: View {
                     .frame(width: 17)
                 Text("群管理（成员/禁言/扩容/解散）")
                     .font(.system(size: 13))
-                    .foregroundStyle(jjtColor(0xF0DFBD))
+                    .foregroundStyle(Noir.ivory)
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.system(size: 12))
@@ -698,19 +700,19 @@ private struct ChatInfoSwitch: View {
         ZStack(alignment: isOn ? .trailing : .leading) {
             Capsule()
                 .fill(isOn ? Noir.crimsonDeep : jjtColor(0x27121B))
-                .frame(width: 44, height: 26)
+                .frame(width: 52, height: 32)
                 .overlay(
                     Capsule().stroke(
-                        isOn ? Noir.gold.opacity(0.6) : jjtColor(0x743047, opacity: 0.6),
+                        isOn ? jjtColor(0xC9A45C, opacity: 0x99 / 255) : jjtColor(0x743047, opacity: 0x99 / 255),
                         lineWidth: 1
                     )
                 )
             Circle()
-                .fill(isOn ? Noir.goldLight : jjtColor(0x8C6570))
-                .frame(width: 20, height: 20)
-                .padding(3)
+                .fill(isOn ? jjtColor(0xE8CF9A) : jjtColor(0x8C6570))
+                .frame(width: isOn ? 24 : 16, height: isOn ? 24 : 16)
+                .padding(isOn ? 4 : 8)
         }
-        .frame(width: 44, height: 26)
+        .frame(width: 52, height: 32)
         .animation(.easeInOut(duration: 0.15), value: isOn)
     }
 }

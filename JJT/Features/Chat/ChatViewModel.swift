@@ -92,6 +92,7 @@ final class ChatViewModel: ObservableObject {
     @Published var peerAvatarFrameScale: Double = 1.0
     @Published var peerLevelName: String?
     @Published var peerLevelNum: Int?
+    @Published var peerLevelColor: String?
     // 自己资料（气泡渲染）
     @Published var myAvatarFrame: String?
     @Published var myAvatarFrameScale: Double = 1.0
@@ -161,6 +162,7 @@ final class ChatViewModel: ObservableObject {
                 peerAvatarFrameScale = d.avatarFrameScale
                 peerLevelName = d.levelName
                 peerLevelNum = d.levelNum
+                peerLevelColor = d.levelColor
             }
             Task {
                 if let users = try? await UserAPI.getUserInfoList(ids: [peerIdLong]),
@@ -174,6 +176,7 @@ final class ChatViewModel: ObservableObject {
                 if let profile = try? await UserAPI.getProfile(userId: peerIdLong) {
                     peerLevelName = profile.level?.name
                     peerLevelNum = profile.level?.levelInTier
+                    peerLevelColor = profile.level?.color
                 }
             }
         }

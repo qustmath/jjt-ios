@@ -144,9 +144,7 @@ struct ConversationListView: View {
                 vm.markAllRead()
             } label: {
                 HStack(spacing: 0) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color.white.opacity(0.5))
+                    LucideCheckCheckIcon(size: 14, color: Color.white.opacity(0.5))
                     Spacer().frame(width: 5)
                     Text("已读")
                         .font(.system(size: 11))
@@ -200,9 +198,33 @@ struct ConversationListView: View {
         onlyUnread ? vm.privateChats.filter { $0.unreadCount > 0 } : vm.privateChats
     }
 
+    private static let privateHeaderHeight: CGFloat = 64
+
+    private func privateRowPadding(index: Int, count: Int) -> (top: CGFloat, bottom: CGFloat) {
+        let top: CGFloat = index == 0 ? 0 : 3
+        let bottom: CGFloat = index == count - 1 ? 12 : 3
+        return (top, bottom)
+    }
+
+    private func privateRowOuterHeight(_ conv: ConversationItem, index: Int, count: Int) -> CGFloat {
+        let pad = privateRowPadding(index: index, count: count)
+        let rowHeight: CGFloat = conv.unreadCount > 0 ? 75 : 67
+        return rowHeight + pad.top + pad.bottom
+    }
+
     private var homeList: some View {
         let filtered = filteredPrivateChats
         let privateUnread = vm.privateChats.reduce(0) { $0 + $1.unreadCount }
+        // List 按行拆分背景：用行偏移在每行内续接安卓 private 容器的 155° 渐变/双环境光，
+        // 避免逐行重复渐变或纯色底色与安卓容器底光不一致。
+        var offsets: [String: CGFloat] = [:]
+        var cursor = Self.privateHeaderHeight
+        for (index, conv) in filtered.enumerated() {
+            offsets[conv.id] = cursor
+            cursor += privateRowOuterHeight(conv, index: index, count: filtered.count)
+        }
+        let emptyHeight: CGFloat = onlyUnread ? 110 : 81
+        let totalHeight: CGFloat = cursor + (filtered.isEmpty ? emptyHeight : CGFloat(0))
         return List {
             categoryCardsBlock
                 .padding(.horizontal, 24)
@@ -221,16 +243,32 @@ struct ConversationListView: View {
             privateHeaderRow(privateUnread: privateUnread)
                 .listRowInsets(EdgeInsets())
                 .listRowSeparator(.hidden)
-                .listRowBackground(PrivateSectionBackdrop(part: .header).padding(.horizontal, 16))
+                .listRowBackground(
+                    PrivateSectionBackdrop(part: .header, top: 0, totalHeight: totalHeight)
+                        .padding(.horizontal, 16)
+                )
 
             if filtered.isEmpty {
                 privateEmptyRow
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
-                    .listRowBackground(PrivateSectionBackdrop(part: .footer).padding(.horizontal, 16))
+                    .listRowBackground(
+                        PrivateSectionBackdrop(
+                            part: .footer,
+                            top: Self.privateHeaderHeight,
+                            totalHeight: totalHeight
+                        )
+                        .padding(.horizontal, 16)
+                    )
             } else {
                 ForEach(Array(filtered.enumerated()), id: \.element.id) { index, conv in
-                    privateListRow(conv, index: index, count: filtered.count)
+                    privateListRow(
+                        conv,
+                        index: index,
+                        count: filtered.count,
+                        top: offsets[conv.id] ?? 0,
+                        totalHeight: totalHeight
+                    )
                 }
             }
 
@@ -470,8 +508,14 @@ struct ConversationListView: View {
         .frame(maxWidth: .infinity)
     }
 
-    private func privateRowContent(_ conv: ConversationItem, index: Int, count: Int) -> some View {
-        let isFirst = index == 0
+    private func privateRowContent(
+        _ conv: ConversationItem,
+        index: Int,
+        count: Int,
+        top: CGFloat,
+        totalHeight: CGFloat
+    ) -> some View {
+        let pad = privateRowPadding(index: index, count: count)
         let isLast = index == count - 1
         return ConversationRowView(
             conv: conv,
@@ -479,30 +523,37 @@ struct ConversationListView: View {
             onLongPress: { menuTarget = conv }
         )
         .padding(.horizontal, 26)
-        .padding(.top, isFirst ? 0 : 3)
-        .padding(.bottom, isLast ? 12 : 3)
+        .padding(.top, pad.top)
+        .padding(.bottom, pad.bottom)
         .contentShape(Rectangle())
         .listRowInsets(EdgeInsets())
         .listRowSeparator(.hidden)
         .listRowBackground(
-            PrivateSectionBackdrop(part: isLast ? .footer : .middle)
+            PrivateSectionBackdrop(part: isLast ? .footer : .middle, top: top, totalHeight: totalHeight)
                 .padding(.horizontal, 16)
         )
     }
 
     @ViewBuilder
-    private func privateListRow(_ conv: ConversationItem, index: Int, count: Int) -> some View {
+    private func privateListRow(
+        _ conv: ConversationItem,
+        index: Int,
+        count: Int,
+        top: CGFloat,
+        totalHeight: CGFloat
+    ) -> some View {
         if conv.isOfficial {
             // 官方号不能删会话（不能取关，对齐安卓禁止滑动删除）
-            privateRowContent(conv, index: index, count: count)
+            privateRowContent(conv, index: index, count: count, top: top, totalHeight: totalHeight)
         } else {
-            privateRowContent(conv, index: index, count: count)
+            privateRowContent(conv, index: index, count: count, top: top, totalHeight: totalHeight)
                 .swipeActions(edge: .trailing, allowsFullSwipe: true) {
                     Button(role: .destructive) {
                         swipeDeleteTarget = conv
                     } label: {
                         Label("删除", systemImage: "trash")
                     }
+                    .tint(Noir.crimsonDeep)
                 }
         }
     }
@@ -588,7 +639,6 @@ struct ConversationListView: View {
                                 onTap: { openChat(conv) },
                                 onLongPress: { menuTarget = conv }
                             )
-                            .padding(.horizontal, 14)
                         }
                         if category == .groups {
                             Button {
@@ -809,6 +859,10 @@ private enum PrivateSectionPart: Equatable {
 
 private struct PrivateSectionBackdrop: View {
     let part: PrivateSectionPart
+    /// 本行在整段私聊容器内的起始 y（List 按行拆背景，用来续接整段渐变/环境光）
+    var top: CGFloat = 0
+    /// 整段私聊容器总高
+    var totalHeight: CGFloat = 0
 
     private var shape: UnevenRoundedRectangle {
         UnevenRoundedRectangle(
@@ -820,38 +874,47 @@ private struct PrivateSectionBackdrop: View {
     }
 
     var body: some View {
-        ZStack {
-            // 容器底色：List 按行拆分背景，各行统一底色避免渐变被行高切断产生接缝
-            compColor(0xFF161318)
-            if part == .header {
+        GeometryReader { geo in
+            let w = max(geo.size.width, 1)
+            let h = max(geo.size.height, 1)
+            let total = max(totalHeight, h)
+            ZStack {
+                // 底色：155° 深灰紫线性渐变（.msg-private-section 0xE01F171C → 0xE6111014）
+                LinearGradient(
+                    colors: [compColor(0xE01F171C), compColor(0xE6111014)],
+                    startPoint: UnitPoint(x: 0, y: -top / h),
+                    endPoint: UnitPoint(x: 0.47, y: (total - top) / h)
+                )
                 // 左上酒红环境光 18%（原型 at 3% 0，transparent 38%）
                 RadialGradient(
                     colors: [compColor(0x2E8D1F35), .clear],
-                    center: UnitPoint(x: 0.03, y: 0),
+                    center: UnitPoint(x: 0.03, y: -top / h),
                     startRadius: 0,
-                    endRadius: max(0, JJTMetrics.screenWidth - 32) * 0.38
+                    endRadius: w * 0.38
                 )
                 // 右侧鎏金环境光 7.5%（原型 at 100% 20%，transparent 35%）
                 RadialGradient(
                     colors: [compColor(0x13C9A45C), .clear],
-                    center: UnitPoint(x: 1, y: 0.2),
+                    center: UnitPoint(x: 1, y: (total * 0.2 - top) / h),
                     startRadius: 0,
-                    endRadius: max(0, JJTMetrics.screenWidth - 32) * 0.35
+                    endRadius: w * 0.35
                 )
-                // 顶部 1px 高光：左右各内缩 24
-                VStack(spacing: 0) {
-                    LinearGradient(
-                        colors: [.clear, compColor(0x80EAD7AA), .clear],
-                        startPoint: .leading,
-                        endPoint: .trailing
-                    )
-                    .frame(height: 1)
-                    .padding(.horizontal, 24)
-                    Spacer(minLength: 0)
+                if part == .header {
+                    // 顶部 1px 高光：左右各内缩 24
+                    VStack(spacing: 0) {
+                        LinearGradient(
+                            colors: [.clear, compColor(0x80EAD7AA), .clear],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                        .frame(height: 1)
+                        .padding(.horizontal, 24)
+                        Spacer(minLength: 0)
+                    }
                 }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(shape)
     }
 }

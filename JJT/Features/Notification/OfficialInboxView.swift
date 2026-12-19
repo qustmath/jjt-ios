@@ -93,9 +93,7 @@ struct OfficialInboxView: View {
             Button {
                 Task { await vm.markAllRead() }
             } label: {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(jjtColor(0xA9D9F5))
+                LucideCheckCheckIcon(size: 19, color: jjtColor(0xA9D9F5))
                     .frame(width: 42, height: 42)
                     .contentShape(Circle())
             }
@@ -434,9 +432,7 @@ private struct OfficialMessageRow: View {
                         .font(.system(size: 8))
                         .foregroundStyle(Color.white.opacity(0.25))
                     if !message.item.isUnread {
-                        Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .semibold))
-                            .foregroundStyle(Color.white.opacity(0.25))
+                        LucideCheckCheckIcon(size: 12, color: Color.white.opacity(0.25))
                     }
                 }
             }

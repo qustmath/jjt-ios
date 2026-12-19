@@ -110,9 +110,10 @@ struct NotificationScreen: View {
                 vm.markAllRead()
             } label: {
                 HStack(spacing: 5) {
-                    Image(systemName: "checkmark")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(canRead ? Noir.goldLight : Color.white.opacity(0.25))
+                    LucideCheckCheckIcon(
+                        size: 15,
+                        color: canRead ? Noir.goldLight : Color.white.opacity(0.25)
+                    )
                     Text("已读")
                         .font(.system(size: 11))
                         .foregroundStyle(canRead ? Noir.goldLight : Color.white.opacity(0.25))
@@ -227,6 +228,7 @@ struct NotificationScreen: View {
                         Text("暂无通知")
                             .font(.system(size: 12))
                             .foregroundStyle(Color.white.opacity(0.28))
+                            .frame(maxWidth: .infinity)
                             .padding(.top, 60)
                     } else {
                         ForEach(visibleItems) { item in
@@ -257,7 +259,7 @@ struct NotificationScreen: View {
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 10)
-                .padding(.bottom, 24)
+                .padding(.bottom, 10)
             }
         }
     }

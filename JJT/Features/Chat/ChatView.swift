@@ -97,7 +97,18 @@ struct ChatView: View {
                     }
                     VStack(spacing: 0) {
                         noticeBanner
-                        messageList
+                        if vm.isLoading {
+                            VStack(spacing: 0) {
+                                Spacer()
+                                ProgressView()
+                                    .tint(Noir.crimson)
+                                    .frame(width: 32, height: 32)
+                                Spacer()
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            messageList
+                        }
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -339,38 +350,55 @@ struct ChatView: View {
 
     // MARK: - 顶栏
 
+    private var headerStatusText: String {
+        if isGroup { return "暗夜群聊" }
+        let hour = Calendar.current.component(.hour, from: Date())
+        return (hour >= 20 || hour < 6) ? "· 深夜在线" : "· 在线"
+    }
+
     private var topBar: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 0) {
                 Button {
                     closeChat()
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Noir.goldLight)
-                        .frame(width: 36, height: 36)
+                        .foregroundStyle(Color.white.opacity(0.7))
+                        .frame(width: 34, height: 34)
                         .background(Color.white.opacity(0.05))
                         .clipShape(Circle())
-                        .overlay(Circle().stroke(Noir.hairlineGold, lineWidth: 1))
                 }
                 .buttonStyle(.plain)
-                if isGroup {
-                    groupHeaderAvatar
-                } else {
-                    AppAvatar(url: vm.peerAvatar, size: 34,
-                              frameURL: vm.peerAvatarFrame,
-                              frameScale: vm.peerAvatarFrameScale)
-                        .frame(width: 34, height: 34)
-                        // 官方号只能聊天：头像不可点进个人中心
-                        .onTapGesture { if !isOfficialPeer { peerProfileId = Int64(peerId) } }
+                Spacer().frame(width: 12)
+                // 金边头像 / 群标识（对齐安卓 ChatHeader：外 40 金圈 1.5 + 内 36）
+                ZStack {
+                    if isGroup {
+                        groupHeaderAvatar
+                    } else {
+                        AppAvatar(url: vm.peerAvatar, size: 36,
+                                  frameURL: vm.peerAvatarFrame,
+                                  frameScale: vm.peerAvatarFrameScale)
+                            .frame(width: 36, height: 36)
+                    }
                 }
+                .frame(width: 36, height: 36)
+                .padding(2)
+                .overlay(Circle().stroke(Noir.gold.opacity(0.6), lineWidth: 1.5))
+                .contentShape(Circle())
+                .onTapGesture {
+                    // 官方号只能聊天：头像不可点进个人中心
+                    if !isGroup, !isOfficialPeer, let uid = Int64(peerId) { peerProfileId = uid }
+                }
+                Spacer().frame(width: 10)
                 VStack(alignment: .leading, spacing: 1) {
-                    HStack(spacing: 5) {
+                    HStack(spacing: 0) {
                         Text(displayTitle)
-                            .font(.system(size: 15, weight: .semibold))
+                            .font(.system(size: 15, weight: .semibold, design: .serif))
                             .foregroundStyle(Noir.ivory)
                             .lineLimit(1)
                         if vm.isPinned {
+                            Spacer().frame(width: 5)
                             Text("置顶")
                                 .font(.system(size: 9))
                                 .foregroundStyle(Noir.gold)
@@ -379,6 +407,15 @@ struct ChatView: View {
                                 .background(Noir.gold.opacity(0.12))
                                 .clipShape(Capsule())
                                 .fixedSize()
+                        }
+                        if !isGroup, let levelName = vm.peerLevelName,
+                           !levelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Spacer().frame(width: 6)
+                            NotificationVipChip(
+                                name: levelName,
+                                levelInTier: vm.peerLevelNum,
+                                colorHex: vm.peerLevelColor
+                            )
                         }
                     }
                     if isGroup {
@@ -403,22 +440,26 @@ struct ChatView: View {
                                 }
                             }
                         } else {
-                            Text("暗夜群聊")
+                            Text(headerStatusText)
                                 .font(.system(size: 10))
                                 .foregroundStyle(Noir.crimsonHot)
                         }
-                    } else if let ln = vm.peerLevelName {
-                        Text("\(ln) · Lv.\(vm.peerLevelNum ?? 1)")
-                            .font(.system(size: 9))
-                            .foregroundStyle(Noir.gold)
+                    } else {
+                        Text(headerStatusText)
+                            .font(.system(size: 10))
+                            .foregroundStyle(Noir.crimsonHot)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    if !isGroup, !isOfficialPeer, let uid = Int64(peerId) { peerProfileId = uid }
+                }
                 // 聊天信息入口（单聊/群聊均为横排省略号，对齐安卓 ChatHeader MoreHoriz）
                 Button { showChatInfo = true } label: {
                     Image(systemName: "ellipsis")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.7))
+                        .font(.system(size: 18, weight: .semibold))
+                        .foregroundStyle(Color.white.opacity(0.7))
                         .frame(width: 34, height: 34)
                         .background(Color.white.opacity(0.05))
                         .clipShape(Circle())
@@ -427,13 +468,13 @@ struct ChatView: View {
                 .accessibilityLabel(isGroup ? "群聊信息" : "聊天信息")
                 // 单聊：加好友入口（非好友场景，对齐安卓 ChatScreen 顶栏；官方号不提供）
                 if !isGroup, !isOfficialPeer {
+                    Spacer().frame(width: 8)
                     FriendApplyButton(targetUserId: Int64(peerId))
                 }
             }
             .padding(.horizontal, 16)
-            .padding(.top, 16)
-            .padding(.bottom, 12)
-            Rectangle().fill(Noir.goldLine).frame(height: 1)
+            .padding(.vertical, 10)
+            Rectangle().fill(Noir.goldLine).frame(height: 1).opacity(0.5)
         }
     }
 
@@ -450,8 +491,6 @@ struct ChatView: View {
             }
         }
         .frame(width: 36, height: 36)
-        .padding(2)
-        .overlay(Circle().stroke(Noir.gold.opacity(0.6), lineWidth: 1.5))
     }
 
     // MARK: - 群公告横幅（有公告时展示，点击看全文；对齐安卓 ChatScreen 公告横幅）
@@ -460,22 +499,17 @@ struct ChatView: View {
     private var noticeBanner: some View {
         if isGroup, let notice = vm.groupNotice {
             HStack(spacing: 8) {
-                Image(systemName: "megaphone")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Noir.gold)
+                Text("📢")
+                    .font(.system(size: 13))
                 Text(notice)
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Noir.gold)
                     .lineLimit(1)
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.3))
+                Spacer(minLength: 0)
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 8)
-            .background(Noir.gold.opacity(0.06))
-            .overlay(alignment: .bottom) { Rectangle().fill(Noir.hairlineGold).frame(height: 1) }
+            .padding(.vertical, 6)
+            .background(Noir.wine.opacity(0.3))
             .contentShape(Rectangle())
             .onTapGesture { showNoticeAlert = true }
             .alert("群公告", isPresented: $showNoticeAlert) {
@@ -527,18 +561,26 @@ struct ChatView: View {
     private var messageList: some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(spacing: 12) {
+                LazyVStack(spacing: 4) {
                     if vm.isLoadingMore {
-                        ProgressView().tint(Noir.gold).scaleEffect(0.8)
-                            .frame(maxWidth: .infinity)
-                            .padding(8)
-                    } else if vm.hasMoreHistory {
                         Text("加载更早的消息…")
-                            .font(.system(size: 11))
+                            .font(.system(size: 10))
                             .foregroundStyle(.white.opacity(0.3))
                             .frame(maxWidth: .infinity)
-                            .padding(8)
+                            .padding(.vertical, 8)
+                    } else if vm.hasMoreHistory {
+                        // 滚到顶部附近自动加载更早历史（视觉上不常驻提示，对齐安卓 reachTop）
+                        Color.clear
+                            .frame(height: 1)
                             .onAppear { vm.loadMoreHistory() }
+                    }
+                    // 私语开场（仅单聊，对齐安卓 ChatScreen）
+                    if !isGroup {
+                        Text("—— 你们的暗夜私语已开始 ——")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.25))
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 10)
                     }
                     ForEach(buildDisplayItems(vm.messages)) { item in
                         switch item {
@@ -553,9 +595,9 @@ struct ChatView: View {
                                 .id(msg.localId)
                         }
                     }
+                    Color.clear.frame(height: 4).id("chat_bottom")
                 }
                 .padding(.horizontal, 14)
-                .padding(.vertical, 10)
             }
             .onChange(of: scrollTargetId) { _, target in
                 guard let target else { return }
@@ -564,7 +606,9 @@ struct ChatView: View {
                     scrollTargetId = nil
                 }
             }
-            .onChange(of: vm.messages.last?.localId) { _, last in
+            // initial: true：messageList 在 isLoading 结束后才首次入树，此时历史消息已是初始值；
+            // 必须对初始值触发一次，才能在 lastScrolledMsg == nil 时执行首次定位到底。
+            .onChange(of: vm.messages.last?.localId, initial: true) { _, last in
                 // 新消息（尾部追加）才滚到底；加载更早历史（头部前插）last 不变，不打扰阅读位置
                 guard let last else { return }
                 let first = lastScrolledMsg == nil
@@ -574,12 +618,12 @@ struct ChatView: View {
                     // 分几个时点补滚，确保最终停在最底（对齐安卓 firstScroll 瞬时定位）
                     for delay in [0.05, 0.4, 1.0] {
                         DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
-                            proxy.scrollTo(last, anchor: .bottom)
+                            proxy.scrollTo("chat_bottom", anchor: .bottom)
                         }
                     }
                 } else {
                     DispatchQueue.main.async {
-                        withAnimation { proxy.scrollTo(last, anchor: .bottom) }
+                        withAnimation { proxy.scrollTo("chat_bottom", anchor: .bottom) }
                     }
                 }
             }
@@ -587,42 +631,23 @@ struct ChatView: View {
     }
 
     private func messageRow(_ msg: ChatMessage) -> some View {
-        HStack(alignment: .top, spacing: 8) {
-            if msg.isMine { Spacer(minLength: 40) }
-            if !msg.isMine {
-                // 整蛊头像：3 秒连击 5 下弹特效窗；单击（380ms 判定）进主页（对齐安卓）
-                PrankAvatar(url: msg.senderAvatar, size: 36,
-                            frameURL: msg.senderAvatarFrame,
-                            frameScale: msg.senderAvatarFrameScale,
-                            tapKey: msg.senderId, targetId: msg.localId, prank: prank) {
-                    peerProfileId = Int64(msg.senderId)
-                }
-            }
-            VStack(alignment: msg.isMine ? .trailing : .leading, spacing: 3) {
-                if isGroup, !msg.isMine {
-                    Text(msg.senderName)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.35))
-                }
-                if let quoteText = msg.quoteText {
-                    HStack(spacing: 4) {
-                        Rectangle().fill(Noir.gold.opacity(0.5)).frame(width: 2)
-                        Text("\(msg.quoteSenderName ?? "")：\(quoteText)")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.white.opacity(0.35))
-                            .lineLimit(1)
-                    }
-                }
-                bubble(msg)
-            }
+        HStack(alignment: .top, spacing: 0) {
             if msg.isMine {
-                AppAvatar(url: vm.myAvatar, size: 36,
-                          frameURL: msg.senderAvatarFrame,
-                          frameScale: msg.senderAvatarFrameScale)
-                    .frame(width: 36, height: 36)
+                Spacer(minLength: 0)
+            } else {
+                senderAvatarView(msg)
+                Spacer().frame(width: 8)
             }
-            if !msg.isMine { Spacer(minLength: 40) }
+            messageColumn(msg)
+                .frame(maxWidth: 260, alignment: msg.isMine ? .trailing : .leading)
+            if msg.isMine {
+                Spacer().frame(width: 8)
+                senderAvatarView(msg)
+            } else {
+                Spacer(minLength: 0)
+            }
         }
+        .padding(.vertical, 2)
         .frame(maxWidth: .infinity, alignment: msg.isMine ? .trailing : .leading)
         .background(
             RoundedRectangle(cornerRadius: 10)
@@ -632,162 +657,351 @@ struct ChatView: View {
         .onLongPressGesture { quote = msg }
     }
 
+    /// 气泡头像（32pt + 头像框 + 段位角标，对齐安卓 SenderAvatar）
+    @ViewBuilder
+    private func senderAvatarView(_ msg: ChatMessage) -> some View {
+        ZStack(alignment: .bottomTrailing) {
+            if msg.isMine {
+                AppAvatar(url: msg.senderAvatar ?? vm.myAvatar, size: 32,
+                          frameURL: msg.senderAvatarFrame,
+                          frameScale: msg.senderAvatarFrameScale)
+                    .frame(width: 32, height: 32)
+            } else {
+                // 整蛊头像：3 秒连击 5 下弹特效窗；单击（380ms 判定）进主页（对齐安卓）
+                PrankAvatar(url: msg.senderAvatar, size: 32,
+                            frameURL: msg.senderAvatarFrame,
+                            frameScale: msg.senderAvatarFrameScale,
+                            tapKey: msg.senderId, targetId: msg.localId, prank: prank) {
+                    peerProfileId = Int64(msg.senderId)
+                }
+            }
+            if let levelName = msg.senderLevelName,
+               !levelName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(String(levelName.prefix(3)))
+                    .font(.system(size: 7))
+                    .foregroundStyle(Noir.goldText)
+                    .lineLimit(1)
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 1)
+                    .background(Color(red: 0x0C/255, green: 0x0C/255, blue: 0x10/255).opacity(0xE6/255))
+                    .clipShape(Capsule())
+                    .overlay(Capsule().stroke(Noir.gold.opacity(0.6), lineWidth: 1))
+                    .fixedSize()
+                    .offset(x: 2, y: 2)
+            }
+        }
+        .frame(width: 32, height: 32, alignment: .bottomTrailing)
+    }
+
+    /// 气泡列（群昵称 / @你 / 引用卡 / 消息内容；最大宽 260，对齐安卓 ChatBubble）
+    private func messageColumn(_ msg: ChatMessage) -> some View {
+        VStack(alignment: msg.isMine ? .trailing : .leading, spacing: 0) {
+            if isGroup, !msg.isMine,
+               !msg.senderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(msg.senderName)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.white.opacity(0.35))
+                    .lineLimit(1)
+                    .padding(.leading, 2)
+                    .padding(.bottom, 2)
+            }
+            if msg.isAtMe, !msg.isMine {
+                Text("@你")
+                    .font(.system(size: 10))
+                    .foregroundStyle(Noir.gold)
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1)
+                    .background(Noir.gold.opacity(0.12))
+                    .clipShape(RoundedRectangle(cornerRadius: 3))
+                    .padding(.bottom, 2)
+            }
+            if let quoteText = msg.quoteText {
+                quoteCard(msg, quoteText: quoteText)
+                    .padding(.bottom, 4)
+            }
+            bubble(msg)
+        }
+    }
+
+    private func quoteCard(_ msg: ChatMessage, quoteText: String) -> some View {
+        HStack(alignment: .center, spacing: 0) {
+            Rectangle()
+                .fill(Noir.gold)
+                .frame(width: 3, height: 32)
+            Spacer().frame(width: 8)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(msg.quoteSenderName ?? "用户")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Noir.gold)
+                    .lineLimit(1)
+                Text(quoteText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.white.opacity(0.5))
+                    .lineLimit(2)
+            }
+        }
+        .padding(8)
+        .background(Noir.noir3)
+        .clipShape(RoundedRectangle(cornerRadius: 8))
+    }
+
+    private func bubbleShape(_ isMine: Bool) -> UnevenRoundedRectangle {
+        UnevenRoundedRectangle(
+            topLeadingRadius: 16,
+            bottomLeadingRadius: isMine ? 16 : 4,
+            bottomTrailingRadius: isMine ? 4 : 16,
+            topTrailingRadius: 16
+        )
+    }
+
+    private func imageBubbleSize(_ msg: ChatMessage) -> CGSize {
+        guard msg.imageWidth > 0, msg.imageHeight > 0 else {
+            return CGSize(width: 160, height: 160)
+        }
+        let ratio = CGFloat(msg.imageWidth) / CGFloat(msg.imageHeight)
+        let maxSide: CGFloat = 200
+        let minSide: CGFloat = 80
+        if ratio >= 1 {
+            return CGSize(width: maxSide, height: max(minSide, maxSide / ratio))
+        }
+        return CGSize(width: max(minSide, maxSide * ratio), height: maxSide)
+    }
+
     // MARK: - 气泡
 
     @ViewBuilder
     private func bubble(_ msg: ChatMessage) -> some View {
         switch msg.kind {
         case .text:
-            Text(msg.text)
-                .font(.system(size: 14.5))
-                .foregroundStyle(msg.isMine ? .white : Noir.ivory)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 9)
-                .background(msg.isMine
-                            ? AnyShapeStyle(LinearGradient(colors: [Noir.crimsonDeep, Noir.wine], startPoint: .topLeading, endPoint: .bottomTrailing))
-                            : AnyShapeStyle(Noir.noir2))
-                .clipShape(RoundedRectangle(cornerRadius: 14))
+            textBubble(msg.text, msg: msg)
         case .image:
-            let thumb = msg.imageThumbUrl ?? msg.imageUrl ?? ""
-
-            Group {
-                if thumb.hasPrefix("http") || thumb.hasPrefix("/") {
-                    if thumb.hasPrefix("http") {
-                        AsyncImage(url: URL(string: thumb)) { phase in
-                            if let image = phase.image {
-                                image.resizable().scaledToFill()
-                            } else {
-                                Noir.noir3
-                            }
-                        }
-                    } else if let ui = UIImage(contentsOfFile: thumb) {
-                        Image(uiImage: ui).resizable().scaledToFill()
-                    }
-                }
-            }
-            .frame(maxWidth: 180, maxHeight: 240)
-            .aspectRatio(contentMode: .fit)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .onTapGesture {
-                previewImageUrl = msg.imageUrl ?? msg.imageThumbUrl
-            }
+            imageBubble(msg)
         case .voice:
             ChatVoiceBubble(msg: msg) { handleVoiceTap(msg) }
         case .gift:
-            HStack(spacing: 10) {
-                GiftIconView(icon: msg.giftIcon, size: 44, scale: CGFloat(msg.giftScale) / 100)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(msg.giftName ?? "礼物")
-                        .font(.system(size: 13.5, weight: .semibold))
-                        .foregroundStyle(Noir.ivory)
-                    Text(msg.giftToName.map { "赠予 \($0) ×\(msg.giftCount)" } ?? "×\(msg.giftCount)")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.45))
-                }
-            }
-            .padding(10)
-            .background(Noir.noir2)
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Noir.gold.opacity(0.35), lineWidth: 1))
-            // 收到单聊礼物卡片：点击回赠（对齐安卓 onGiftReply；加号「礼物」已改为跳商城）
-            .contentShape(RoundedRectangle(cornerRadius: 14))
-            .onTapGesture {
-                if !msg.isMine && !isGroup && !isOfficialPeer { showGiftPanel = true }
-            }
+            giftBubble(msg)
         case .sticker:
-            if let pack = msg.stickerPack, let name = msg.stickerName,
-               let path = Bundle.main.path(forResource: name, ofType: nil, inDirectory: "stickers/\(pack)"),
-               let ui = UIImage(contentsOfFile: path) {
-                Image(uiImage: ui)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 96, height: 96)
-            } else {
-                Text("[表情]")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Noir.ivory)
-            }
+            stickerBubble(msg)
         case .redPacket:
-            // 红金卡片：图标+祝福语+专属提示，底部币种条（对齐安卓 ChatScreen 红包气泡）
-            VStack(spacing: 0) {
-                HStack(spacing: 10) {
-                    RedPacketIcon()
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(msg.redPacketGreeting ?? "恭喜发财，大吉大利")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white)
-                            .lineLimit(2)
-                        if let to = msg.redPacketToName {
-                            Text("仅 \(to) 可领取")
-                                .font(.system(size: 10))
-                                .foregroundStyle(Noir.goldPale.opacity(0.9))
-                                .lineLimit(1)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(.horizontal, 12)
-                .padding(.vertical, 10)
-                Text("红包 · \(walletTypeLabel(msg.redPacketWalletType))")
-                    .font(.system(size: 9))
-                    .foregroundStyle(.white.opacity(0.6))
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 5)
-                    .background(Color.black.opacity(0.18))
-            }
-            .frame(width: 190)
-            .background(LinearGradient(colors: [Color(red: 0xC4/255, green: 0x38/255, blue: 0x2E/255), Color(red: 0x9E/255, green: 0x1B/255, blue: 0x1B/255)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing))
-            .clipShape(RoundedRectangle(cornerRadius: 14))
-            .overlay(RoundedRectangle(cornerRadius: 14).stroke(Noir.gold.opacity(0.35), lineWidth: 1))
-            .onTapGesture { if let pid = msg.redPacketId { openPacketId = pid } }
+            redPacketBubble(msg)
         case .activity:
             if let type = msg.activityType, let id = msg.activityId, id > 0 {
                 ChatActivityCard(activityType: type, title: msg.activityTitle, cover: msg.activityCover) {
                     openActivityCard(type: type, id: id)
                 }
             } else {
-                Text(msg.text.isEmpty ? "[活动]" : msg.text)
-                    .font(.system(size: 14.5))
-                    .foregroundStyle(msg.isMine ? .white : Noir.ivory)
-                    .padding(.horizontal, 13)
-                    .padding(.vertical, 9)
-                    .background(msg.isMine
-                                ? AnyShapeStyle(LinearGradient(colors: [Noir.crimsonDeep, Noir.wine], startPoint: .topLeading, endPoint: .bottomTrailing))
-                                : AnyShapeStyle(Noir.noir2))
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
+                textBubble(msg.text.isEmpty ? "[活动]" : msg.text, msg: msg)
             }
         case .postShare:
-            HStack(spacing: 10) {
-                if let cover = msg.postCover, let url = URL(string: cover) {
-                    AsyncImage(url: url) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            Noir.noir3
-                        }
-                    }
-                    .frame(width: 44, height: 44)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(msg.postTitle ?? "分享帖子")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(Noir.ivory)
-                        .lineLimit(2)
-                    Text("帖子")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.white.opacity(0.4))
-                }
-            }
-            .padding(10)
-            .frame(width: 220, alignment: .leading)
-            .background(Noir.noir2)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).stroke(Noir.hairlineGold, lineWidth: 1))
-            .onTapGesture { if let pid = msg.postId { detailPostId = pid } }
+            postShareBubble(msg)
         }
+    }
+
+    private func textBubble(_ text: String, msg: ChatMessage) -> some View {
+        let shape = bubbleShape(msg.isMine)
+        return Text(text)
+            .font(.system(size: 13))
+            .lineSpacing(4)
+            .foregroundStyle(msg.isMine ? Color.white : Color.white.opacity(0.85))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 9)
+            .background(msg.isMine
+                        ? AnyShapeStyle(LinearGradient(colors: [Noir.crimsonDeep, Noir.wine],
+                                                       startPoint: .topLeading, endPoint: .bottomTrailing))
+                        : AnyShapeStyle(Noir.noir2))
+            .clipShape(shape)
+            .overlay(
+                shape.stroke(
+                    msg.isMine ? Color.clear
+                        : (msg.isAtMe ? Noir.hairlineGold : Color.white.opacity(0.06)),
+                    lineWidth: 1
+                )
+            )
+    }
+
+    private func imageBubble(_ msg: ChatMessage) -> some View {
+        let src = msg.imageThumbUrl ?? msg.imageUrl ?? ""
+        let size = imageBubbleSize(msg)
+        return ZStack {
+            if src.hasPrefix("http") || src.hasPrefix("https") {
+                AsyncImage(url: webImageURL(src)) { phase in
+                    if let image = phase.image {
+                        image.resizable().scaledToFill()
+                    } else {
+                        Noir.noir3
+                    }
+                }
+            } else if src.hasPrefix("/") {
+                if let ui = UIImage(contentsOfFile: src) {
+                    Image(uiImage: ui).resizable().scaledToFill()
+                } else {
+                    Noir.noir3
+                }
+            } else {
+                Noir.noir3
+            }
+        }
+        .frame(width: size.width, height: size.height)
+        .clipped()
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .onTapGesture {
+            previewImageUrl = msg.imageUrl ?? msg.imageThumbUrl
+        }
+    }
+
+    private func giftBubble(_ msg: ChatMessage) -> some View {
+        let isMine = msg.isMine
+        let shape = RoundedRectangle(cornerRadius: 16)
+        let name = msg.giftName ?? "礼物"
+        let prefix: String
+        if isMine {
+            prefix = "我送出了 "
+        } else if let to = msg.giftToName {
+            prefix = "送给 \(to) "
+        } else {
+            prefix = "送你 "
+        }
+        let subtitle: String
+        if isMine {
+            subtitle = msg.giftToName.map { "已赠予 \($0)" } ?? "对方已收到你的心意"
+        } else {
+            subtitle = isGroup ? "暗夜同贺" : "点击回赠"
+        }
+        let nameStyle: AnyShapeStyle = isMine
+            ? AnyShapeStyle(Noir.goldText)
+            : AnyShapeStyle(LinearGradient(
+                colors: [
+                    Color(red: 0xFF/255, green: 0x5F/255, blue: 0x7E/255),
+                    Color(red: 0xC4/255, green: 0x12/255, blue: 0x30/255),
+                    Color(red: 0x7A/255, green: 0x0A/255, blue: 0x1C/255),
+                ],
+                startPoint: .leading, endPoint: .trailing
+            ))
+        return HStack(spacing: 0) {
+            ZStack {
+                GiftIconView(icon: msg.giftIcon, size: 44, scale: CGFloat(msg.giftScale) / 100)
+            }
+            .frame(height: 48)
+            Spacer().frame(width: 12)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 0) {
+                    Text(prefix)
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                    Text(name)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(nameStyle)
+                    Text(" ×\(msg.giftCount)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                }
+                Text(subtitle)
+                    .font(.system(size: 10))
+                    .foregroundStyle(Color.white.opacity(0.4))
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0x3A/255, green: 0x0A/255, blue: 0x16/255).opacity(0xD9/255),
+                    Color(red: 0x14/255, green: 0x08/255, blue: 0x0A/255).opacity(0xE6/255),
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            )
+        )
+        .clipShape(shape)
+        .overlay(shape.stroke(isMine ? Noir.gold.opacity(0.4) : Noir.crimson.opacity(0.45), lineWidth: 1))
+        // 收到单聊礼物卡片：点击回赠（对齐安卓 onGiftReply；加号「礼物」已改为跳商城）
+        .contentShape(shape)
+        .onTapGesture {
+            if !isMine && !isGroup && !isOfficialPeer { showGiftPanel = true }
+        }
+    }
+
+    @ViewBuilder
+    private func stickerBubble(_ msg: ChatMessage) -> some View {
+        if let pack = msg.stickerPack, let name = msg.stickerName,
+           let path = Bundle.main.path(forResource: name, ofType: nil, inDirectory: "stickers/\(pack)"),
+           let ui = UIImage(contentsOfFile: path) {
+            Image(uiImage: ui)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 100, height: 100)
+        } else {
+            textBubble("[表情]", msg: msg)
+        }
+    }
+
+    private func redPacketBubble(_ msg: ChatMessage) -> some View {
+        // 红金卡片：图标+祝福语+专属提示，底部币种条（对齐安卓 ChatScreen 红包气泡）
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                RedPacketIcon()
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(msg.redPacketGreeting ?? "恭喜发财，大吉大利")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.white)
+                        .lineLimit(2)
+                    if let to = msg.redPacketToName {
+                        Text("仅 \(to) 可领取")
+                            .font(.system(size: 10))
+                            .foregroundStyle(Noir.goldPale.opacity(0.9))
+                            .lineLimit(1)
+                    }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            Text("红包 · \(walletTypeLabel(msg.redPacketWalletType))")
+                .font(.system(size: 9))
+                .foregroundStyle(.white.opacity(0.6))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .background(Color.black.opacity(0.18))
+        }
+        .frame(width: 190)
+        .background(LinearGradient(colors: [Color(red: 0xC4/255, green: 0x38/255, blue: 0x2E/255), Color(red: 0x9E/255, green: 0x1B/255, blue: 0x1B/255)],
+                                   startPoint: .topLeading, endPoint: .bottomTrailing))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Noir.gold.opacity(0.35), lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture { if let pid = msg.redPacketId { openPacketId = pid } }
+    }
+
+    private func postShareBubble(_ msg: ChatMessage) -> some View {
+        VStack(spacing: 0) {
+            if let cover = msg.postCover,
+               !cover.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                WebImage(url: webImageURL(cover), contentMode: .fill) {
+                    Color.black.opacity(0.3)
+                }
+                .frame(width: 200, height: 110)
+                .clipped()
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(msg.postTitle ?? "分享了一篇帖子")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                Text("帖子 · 点击查看")
+                    .font(.system(size: 9))
+                    .foregroundStyle(.white.opacity(0.45))
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .frame(width: 200, alignment: .leading)
+        }
+        .frame(width: 200)
+        .background(Color(red: 0x14/255, green: 0x08/255, blue: 0x0A/255).opacity(0xE6/255))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(RoundedRectangle(cornerRadius: 14).stroke(Noir.crimson.opacity(0.35), lineWidth: 1))
+        .contentShape(RoundedRectangle(cornerRadius: 14))
+        .onTapGesture { if let pid = msg.postId { detailPostId = pid } }
     }
 
     // MARK: - 引用条
@@ -800,7 +1014,7 @@ struct ChatView: View {
                     .fill(Noir.gold)
                     .frame(width: 3, height: 36)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text("回复 \(quote.senderName.isEmpty ? "消息" : quote.senderName)")
+                    Text("回复 \(quote.senderName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "用户\(quote.senderId)" : quote.senderName)")
                         .font(.system(size: 12))
                         .foregroundStyle(Noir.gold)
                         .lineLimit(1)
@@ -836,7 +1050,10 @@ struct ChatView: View {
             if panel == .emoji { emojiPanel }
             if panel == .stickers { stickerPanel }
         }
-        .background(
+        .frame(maxWidth: .infinity)
+        // 输入区衬底（对齐安卓 bbd5739：.chat-composer-adaptive 上 76% → 下 94% 不透明深色垂直渐变）。
+        // 衬底覆盖引用栏 + 输入栏 + 面板并忽略底部安全区（含键盘区），键盘弹出/模式切换时不露透明断带。
+        .background {
             LinearGradient(
                 colors: [
                     Color(red: 0x08/255, green: 0x07/255, blue: 0x0A/255).opacity(0.76),
@@ -844,8 +1061,8 @@ struct ChatView: View {
                 ],
                 startPoint: .top, endPoint: .bottom
             )
-            .ignoresSafeArea(edges: .bottom)
-        )
+            .ignoresSafeArea(.all, edges: .bottom)
+        }
     }
 
     /// 点消息流空白：收起键盘与所有输入面板（对齐安卓点空白退出输入态）
@@ -898,17 +1115,18 @@ struct ChatView: View {
                 textCapsule
             }
 
-            // 表情按钮（emoji + 表情包二合一入口）
+            // 表情按钮（emoji + 表情包二合一入口；lucide 笑脸矢量，对齐安卓 ic_lucide_smile）
             Button {
                 toggleEmojiPanel()
             } label: {
-                Image(systemName: "face.smiling")
-                    .font(.system(size: 18))
-                    .foregroundStyle(isEmojiPanelOpen ? Noir.gold : Color.white.opacity(0.75))
-                    .frame(width: 38, height: 38)
-                    .background(isEmojiPanelOpen ? Noir.wine.opacity(0.6) : Color.white.opacity(0.05))
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Noir.hairlineGold, lineWidth: 1))
+                LucideSmileIcon(
+                    size: 18,
+                    color: isEmojiPanelOpen ? Noir.gold : Color.white.opacity(0.75)
+                )
+                .frame(width: 38, height: 38)
+                .background(isEmojiPanelOpen ? Noir.wine.opacity(0.6) : Color.white.opacity(0.05))
+                .clipShape(Circle())
+                .overlay(Circle().stroke(Noir.hairlineGold, lineWidth: 1))
             }
             .buttonStyle(.plain)
             .accessibilityLabel("表情")
@@ -1451,18 +1669,24 @@ private struct ChatVoiceBubble: View {
         let width = min(200, 84 + CGFloat(seconds - 1) * 2)
         let playing = player.playingMsgId == msg.localId
         let icon = playing ? "waveform" : "speaker.wave.2.fill"
+        let shape = UnevenRoundedRectangle(
+            topLeadingRadius: 16,
+            bottomLeadingRadius: msg.isMine ? 16 : 4,
+            bottomTrailingRadius: msg.isMine ? 4 : 16,
+            topTrailingRadius: 16
+        )
         HStack(spacing: 8) {
             if msg.isMine {
                 Text("\(seconds)″")
                     .font(.system(size: 12))
                     .foregroundStyle(.white.opacity(0.9))
                 Image(systemName: icon)
-                    .font(.system(size: 14))
+                    .font(.system(size: 15))
                     .foregroundStyle(.white.opacity(0.9))
                     .accessibilityLabel(playing ? "播放中" : "播放语音")
             } else {
                 Image(systemName: icon)
-                    .font(.system(size: 14))
+                    .font(.system(size: 15))
                     .foregroundStyle(Noir.gold)
                     .accessibilityLabel(playing ? "播放中" : "播放语音")
                 Text("\(seconds)″")
@@ -1477,10 +1701,9 @@ private struct ChatVoiceBubble: View {
                     ? AnyShapeStyle(LinearGradient(colors: [Noir.crimsonDeep, Noir.wine],
                                                    startPoint: .topLeading, endPoint: .bottomTrailing))
                     : AnyShapeStyle(Noir.noir2))
-        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .clipShape(shape)
         .overlay(
-            RoundedRectangle(cornerRadius: 14)
-                .stroke(Color.white.opacity(msg.isMine ? 0 : 0.06), lineWidth: 1)
+            shape.stroke(Color.white.opacity(msg.isMine ? 0 : 0.06), lineWidth: 1)
         )
         .contentShape(Rectangle())
         .onTapGesture { onTap() }

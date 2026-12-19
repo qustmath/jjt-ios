@@ -274,13 +274,7 @@ struct GroupSettingsView: View {
                         .font(.system(size: 13.5))
                         .foregroundStyle(tint ?? Color.white.opacity(0.85))
                     if badge > 0 {
-                        Text("\(badge)")
-                            .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(.white)
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Noir.crimsonHot)
-                            .clipShape(Capsule())
+                        CountBadge(count: badge)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
