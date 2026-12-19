@@ -329,8 +329,8 @@ final class ImManager: NSObject {
     /// 调用方仅在 code 为 10010（群不存在）时判为已删除。
     func checkGroupExists(groupId: String) async -> (exists: Bool, errorCode: Int?) {
         await withCheckedContinuation { cont in
-            V2TIMManager.sharedInstance().getGroupsInfo(groupIDList: [groupId], succ: { results in
-                let info = results?.first?.groupInfo
+            V2TIMManager.sharedInstance().getGroupsInfo([groupId], succ: { results in
+                let info = results?.first?.info
                 cont.resume(returning: (info != nil, nil))
             }, fail: { code, _ in
                 cont.resume(returning: (false, Int(code)))

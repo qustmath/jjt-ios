@@ -413,7 +413,7 @@ final class GroupHallViewModel: ObservableObject {
             let convInfo = await fetchGroupConvInfo()
             mine = sortMine(list, convInfo: convInfo)
             pinnedGroupIds = Set(convInfo.filter { $0.value.pinned }.map { $0.key })
-            groupUnread = convInfo.mapValues { $0.value.unread }
+            groupUnread = convInfo.mapValues { $0.unread }
             isLoading = false
         } catch {
             isLoading = false
@@ -535,7 +535,7 @@ final class GroupHallViewModel: ObservableObject {
                 let convInfo = await fetchGroupConvInfo()
                 mine = sortMine(list, convInfo: convInfo)
                 pinnedGroupIds = Set(convInfo.filter { $0.value.pinned }.map { $0.key })
-                groupUnread = convInfo.mapValues { $0.value.unread }
+                groupUnread = convInfo.mapValues { $0.unread }
                 isLoading = false
             } catch {
                 self.error = error.localizedDescription
