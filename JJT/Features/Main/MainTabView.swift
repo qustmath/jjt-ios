@@ -1,7 +1,7 @@
 import SwiftUI
 
 extension Notification.Name {
-    /// 切换主 Tab（object 为 tag Int：0 主页 1 广场 2 密语 3 我的），对齐安卓 navigateToTab
+    /// 切换主 Tab（object 为 tag Int：0 主页 1 广场 2 消息 3 我的），对齐安卓 navigateToTab
     static let jjtSwitchTab = Notification.Name("jjtSwitchTab")
     /// 全局轻提示（object 为提示文本 String）
     static let jjtToast = Notification.Name("jjtToast")
@@ -12,14 +12,14 @@ func jjtShowToast(_ text: String) {
     NotificationCenter.default.post(name: .jjtToast, object: text)
 }
 
-/// 主界面：主页 / 广场 / [+] / 密语 / 我的（对齐安卓 Noir TabBar：
+/// 主界面：主页 / 广场 / [+] / 消息 / 我的（对齐安卓 Noir TabBar：
 /// 深底 #0C0C10 + 顶部鎏金发丝线 + 中央酒红渐变发布圆钮）
 struct MainTabView: View {
 
     @State private var selection = 0
     @State private var toast: String?
     @State private var showCreatePost = false
-    // 密语未读角标（activity 级单例；排除官方号，IM 推送实时刷新）
+    // 消息未读角标（activity 级单例；排除官方号，IM 推送实时刷新）
     @ObservedObject private var whisper = WhisperUnreadCenter.shared
     // 运营弹窗 DeepLink 跳转目标
     @State private var deepLink: DeepLinkTarget?
@@ -73,7 +73,7 @@ struct MainTabView: View {
 
             // 运营启动弹窗：产品决定关闭（2026-08，StartupPopupHost 保留文件备后续开启）
         }
-        // 每日活跃上报（每日首次生效，对齐安卓启动调用）+ 密语未读角标启动
+        // 每日活跃上报（每日首次生效，对齐安卓启动调用）+ 消息未读角标启动
         .task {
             _ = try? await TaskAPI.dailyActive()
             whisper.start()
@@ -145,7 +145,7 @@ struct MainTabView: View {
                 tabButton(index: 0, label: "主页", icon: "house")
                 tabButton(index: 1, label: "广场", icon: "flame")
                 publishButton
-                tabButton(index: 2, label: "密语", icon: "message", badge: whisper.count)
+                tabButton(index: 2, label: "消息", icon: "message", badge: whisper.count)
                 tabButton(index: 3, label: "我的", icon: "person")
             }
             .frame(height: 64)
@@ -165,7 +165,7 @@ struct MainTabView: View {
                     Image(systemName: icon)
                         .font(.system(size: 21))
                         .foregroundStyle(color)
-                    // 密语未读角标（排除官方号，实时刷新）
+                    // 消息未读角标（排除官方号，实时刷新）
                     if badge > 0 {
                         CountBadge(count: badge)
                             .offset(x: 10, y: -4)

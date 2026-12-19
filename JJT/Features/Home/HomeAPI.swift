@@ -75,6 +75,8 @@ struct GroupEventInfo: Decodable, Identifiable {
     let isOrganizer: Bool?
     let hasGroup: Bool?
     let allowQuit: Int?
+    /// 组局小群 imGroupId（消息首页把该群会话归到「组局」卡而非「群聊」）
+    let imGroupIdStr: String?
 }
 
 /// 通用分页壳

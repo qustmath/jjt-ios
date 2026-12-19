@@ -226,6 +226,9 @@ final class ChatViewModel: ObservableObject {
     func markRead() {
         let convId = isGroup ? "group_\(peerId)" : "c2c_\(peerId)"
         ImManager.shared.markRead(conversationID: convId)
+        // 群聊总览 / 通知路由 / 圈友进会话不经过消息首页 markRead：
+        // 本地「标为未读」覆盖一并清掉，否则回消息首页角标复活（对齐安卓 ChatViewModel）
+        MessageHomeStore.clearManualUnread(convId)
     }
 
     /// 刷新会话置顶状态（聊天信息页切换置顶后回到聊天页同步头部角标）
