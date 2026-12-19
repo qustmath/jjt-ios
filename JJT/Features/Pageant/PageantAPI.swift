@@ -129,6 +129,15 @@ struct PageantFeedItem: Decodable {
     let timeText: String?
 }
 
+/// 我参与过投票的活动（聊天加号「活动」面板，对齐安卓 MyVotedActivity）
+struct MyVotedActivity: Decodable, Identifiable {
+    let id: Int64
+    let name: String?
+    let cover: String?
+    /// 0 未开始 / 1 进行中 / 2 已结束
+    let phase: Int?
+}
+
 struct PageantEntrySaveReq: Encodable {
     let images: [String]
     let video: String?
@@ -202,6 +211,11 @@ enum PageantAPI {
 
     static func feed() async throws -> [PageantFeedItem] {
         try await APIClient.shared.get("app-api/member/pageant/feed")
+    }
+
+    /// 我参与过投票的活动（聊天「活动」面板）
+    static func myVotedActivities() async throws -> [MyVotedActivity] {
+        try await APIClient.shared.get("app-api/member/pageant/my-voted-activities")
     }
 
     static func join(_ body: PageantEntrySaveReq) async throws -> PageantEntry {

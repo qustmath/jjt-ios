@@ -11,6 +11,7 @@ enum ChatMsgKind {
     case sticker
     case redPacket
     case postShare
+    case activity
 }
 
 struct ChatMessage: Identifiable {
@@ -56,6 +57,11 @@ struct ChatMessage: Identifiable {
     var postId: Int64?
     var postTitle: String?
     var postCover: String?
+    // 活动卡片（type=activity：pageant 选美 / group_event 组局）
+    var activityType: String?
+    var activityId: Int64?
+    var activityTitle: String?
+    var activityCover: String?
     // 引用
     var quoteText: String?
     var quoteSenderName: String?
@@ -486,6 +492,22 @@ final class ChatViewModel: ObservableObject {
                 let cover = obj["cover"] as? String ?? ""
                 m.postCover = cover.isEmpty ? nil : cover
                 return m
+            // 活动卡片：{"type":"activity","activityType":"pageant|group_event","id":123,"title":"...","cover":"..."}
+            case "activity":
+                let activityType = obj["activityType"] as? String ?? ""
+                let activityId = (obj["id"] as? NSNumber)?.int64Value ?? 0
+                let title = obj["title"] as? String ?? ""
+                if (activityType == "pageant" || activityType == "group_event"), activityId > 0 {
+                    var m = base(title.isEmpty ? "[活动]" : "[活动] \(title)")
+                    m.kind = .activity
+                    m.activityType = activityType
+                    m.activityId = activityId
+                    m.activityTitle = title
+                    let cover = obj["cover"] as? String ?? ""
+                    m.activityCover = cover.isEmpty ? nil : cover
+                    return m
+                }
+                return base("[活动]")
             default:
                 return nil
             }
@@ -619,6 +641,40 @@ final class ChatViewModel: ObservableObject {
                 m.giftCount = count
                 m.giftScale = gift.iconScale ?? 100
                 m.giftToName = toName
+                appendMine(m)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// 发送活动卡片自定义消息（加号「活动」面板选中活动后调用；对齐安卓 sendActivityMessage）
+    /// activityType：pageant 选美 / group_event 组局；接收方点击卡片直达活动页。
+    func sendActivityMessage(activityType: String, activityId: Int64, title: String, cover: String?) {
+        guard activityId > 0, activityType == "pageant" || activityType == "group_event" else { return }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let safeTitle = trimmedTitle.isEmpty ? (activityType == "pageant" ? "选美活动" : "组局") : trimmedTitle
+        let safeCover = cover?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let obj: [String: Any] = [
+            "type": "activity", "activityType": activityType, "id": activityId,
+            "title": safeTitle, "cover": safeCover,
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: obj),
+              let json = String(data: data, encoding: .utf8) else { return }
+        Task {
+            if let deny = await MessageCheckAPI.check(scene: isGroup ? "group" : "c2c", target: peerId) {
+                self.error = deny
+                return
+            }
+            do {
+                try await ImManager.shared.sendCustom(json, to: peerId, isGroup: isGroup)
+                var m = ChatMessage(isMine: true, senderId: "", senderName: "", senderAvatar: myAvatar,
+                                    text: "[活动] \(safeTitle)", timestamp: Int64(Date().timeIntervalSince1970))
+                m.kind = .activity
+                m.activityType = activityType
+                m.activityId = activityId
+                m.activityTitle = safeTitle
+                m.activityCover = safeCover.isEmpty ? nil : safeCover
                 appendMine(m)
             } catch {
                 self.error = error.localizedDescription

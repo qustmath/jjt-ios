@@ -348,6 +348,13 @@ enum GroupEventAPI {
         ])
     }
 
+    /// 我的组局（V2）：mine_created / mine_joined / all（聊天「活动」面板复用 mine_joined）
+    static func v2List(pageNo: Int = 1, pageSize: Int = 20, tab: String = "mine_created") async throws -> PageResult<GroupEventInfo> {
+        try await APIClient.shared.get("app-api/social/group-event/v2/list", query: [
+            "tab": tab, "pageNo": String(pageNo), "pageSize": String(pageSize)
+        ])
+    }
+
     static func detail(id: Int64) async throws -> GroupEventDetailInfo {
         try await APIClient.shared.get("app-api/social/group-event/detail", query: ["id": String(id)])
     }

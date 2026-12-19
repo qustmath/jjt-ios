@@ -2,7 +2,7 @@ import SwiftUI
 import PhotosUI
 
 /// 聊天页 — 单聊/群聊（对齐安卓 ChatScreen）
-/// 支持：文本 / 语音 / 图片(双指缩放预览) / 礼物 / 表情包 / 红包 / 帖子分享卡片 / 引用 / 历史翻页
+/// 支持：文本 / 语音 / 图片(双指缩放预览) / 礼物 / 表情包 / 红包 / 帖子分享卡片 / 活动卡片 / 引用 / 历史翻页
 struct ChatView: View {
 
     let peerId: String
@@ -18,7 +18,7 @@ struct ChatView: View {
 
     @State private var input = ""
     @State private var quote: ChatMessage?
-    @State private var panel: PanelKind?
+    @State private var panel: ComposerPanel?
     @State private var photoItem: PhotosPickerItem?
     @State private var previewImageUrl: String?
     @State private var showGiftPanel = false
@@ -45,19 +45,41 @@ struct ChatView: View {
     /// 输入框焦点（键盘与功能面板互斥：点 + 收键盘展开面板，点输入框收面板弹键盘）
     @FocusState private var inputFocused: Bool
 
-    // 最小语音输入入口（正式输入区重构由票 07 承接；对齐安卓按住说话 60s 自动发送）
+    // 语音输入（按住说话 60s、上滑取消、自动发送；发送走票 06 ChatViewModel.sendVoice）
     @State private var voiceMode = false
     @State private var recorder = LobbyVoiceRecorder()
     @State private var recording = false
     @State private var recordSeconds = 0
     @State private var pressStarted = false
+    /// 上滑取消已激活（松手时不发送）
+    @State private var cancelArmed = false
     /// 满 60 秒自动发送标记：松手分支据此跳过二次 stop，避免重复发送/误报太短
     @State private var autoSent = false
     @State private var recordStartedAt: Date?
     @State private var recordTimer: Task<Void, Never>?
     @State private var recordToken = 0
 
-    private enum PanelKind { case actions, stickers }
+    // 加号五项：相册 / 拍照 / 红包 / 礼物→商城 / 活动
+    @State private var showActivityPicker = false
+    @State private var showMall = false
+    @State private var showCamera = false
+    @State private var showCameraDenied = false
+    @State private var activityOpenTarget: ActivityOpenTarget?
+    @State private var stickerPack = "white"
+
+    private enum ComposerPanel { case actions, emoji, stickers }
+
+    private enum ActivityOpenTarget: Identifiable {
+        case pageant
+        case groupEvent(Int64)
+
+        var id: String {
+            switch self {
+            case .pageant: return "pageant"
+            case .groupEvent(let id): return "group_event_\(id)"
+            }
+        }
+    }
 
     /// 当前会话背景（按会话独立保存，空串=纯暗夜底）
     private var chatBgPath: String { bgStore.get(peerId) }
@@ -79,10 +101,10 @@ struct ChatView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                quoteBar
-                inputBar
-                if panel == .actions { actionPanel }
-                if panel == .stickers { stickerPanel }
+                .contentShape(Rectangle())
+                // 点消息流空白处：收起键盘与所有输入面板（对齐安卓）
+                .simultaneousGesture(TapGesture().onEnded { collapseInputState() })
+                composerArea
             }
             // 整蛊：特效选择窗 + 购买确认（对齐安卓 PrankOverlay）
             PrankOverlayHost(prank: prank)
@@ -172,6 +194,49 @@ struct ChatView: View {
             }
             .presentationDetents([.large])
             .presentationBackground(Color(red: 0x14/255, green: 0x14/255, blue: 0x1A/255))
+        }
+        // 加号「活动」面板（我参与的活动：进行中选美 + 进行中组局）
+        .sheet(isPresented: $showActivityPicker) {
+            ChatActivityPickerSheet(
+                onClose: { showActivityPicker = false },
+                onPick: { type, id, title, cover in
+                    showActivityPicker = false
+                    vm.sendActivityMessage(activityType: type, activityId: id, title: title, cover: cover)
+                }
+            )
+            .presentationDetents([.fraction(0.6)])
+            .presentationDragIndicator(.hidden)
+            .presentationBackground(Noir.noir2)
+        }
+        // 拍照（系统相机；权限拒绝引导去设置）
+        .fullScreenCover(isPresented: $showCamera) {
+            ChatCameraPicker(
+                onImage: { image in
+                    showCamera = false
+                    sendImage(uiImage: image)
+                },
+                onCancel: { showCamera = false }
+            )
+            .ignoresSafeArea()
+        }
+        .alert("需要相机权限才能拍照", isPresented: $showCameraDenied) {
+            Button("去设置") { ChatCameraAccess.openSettings() }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("请在系统设置中允许「荆棘兔」使用相机")
+        }
+        // 加号「礼物」→ 商城
+        .fullScreenCover(isPresented: $showMall) {
+            MallHomeView()
+        }
+        // 活动卡片点击：选美 → 选美主页；组局 → 组局详情（对齐安卓 openChatActivity）
+        .fullScreenCover(item: $activityOpenTarget) { target in
+            switch target {
+            case .pageant:
+                PageantHomeView()
+            case .groupEvent(let id):
+                GroupEventDetailView(eventId: id)
+            }
         }
         // 开红包（居中弹窗，对齐安卓 Dialog；不用底部半屏）
         .overlay {
@@ -624,6 +689,11 @@ struct ChatView: View {
             .background(Noir.noir2)
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Noir.gold.opacity(0.35), lineWidth: 1))
+            // 收到单聊礼物卡片：点击回赠（对齐安卓 onGiftReply；加号「礼物」已改为跳商城）
+            .contentShape(RoundedRectangle(cornerRadius: 14))
+            .onTapGesture {
+                if !msg.isMine && !isGroup && !isOfficialPeer { showGiftPanel = true }
+            }
         case .sticker:
             if let pack = msg.stickerPack, let name = msg.stickerName,
                let path = Bundle.main.path(forResource: name, ofType: nil, inDirectory: "stickers/\(pack)"),
@@ -672,6 +742,22 @@ struct ChatView: View {
             .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(RoundedRectangle(cornerRadius: 14).stroke(Noir.gold.opacity(0.35), lineWidth: 1))
             .onTapGesture { if let pid = msg.redPacketId { openPacketId = pid } }
+        case .activity:
+            if let type = msg.activityType, let id = msg.activityId, id > 0 {
+                ChatActivityCard(activityType: type, title: msg.activityTitle, cover: msg.activityCover) {
+                    openActivityCard(type: type, id: id)
+                }
+            } else {
+                Text(msg.text.isEmpty ? "[活动]" : msg.text)
+                    .font(.system(size: 14.5))
+                    .foregroundStyle(msg.isMine ? .white : Noir.ivory)
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 9)
+                    .background(msg.isMine
+                                ? AnyShapeStyle(LinearGradient(colors: [Noir.crimsonDeep, Noir.wine], startPoint: .topLeading, endPoint: .bottomTrailing))
+                                : AnyShapeStyle(Noir.noir2))
+                    .clipShape(RoundedRectangle(cornerRadius: 14))
+            }
         case .postShare:
             HStack(spacing: 10) {
                 if let cover = msg.postCover, let url = URL(string: cover) {
@@ -709,36 +795,95 @@ struct ChatView: View {
     @ViewBuilder
     private var quoteBar: some View {
         if let quote {
-            HStack {
-                Rectangle().fill(Noir.gold).frame(width: 2)
-                Text("引用 \(quote.senderName.isEmpty ? "消息" : quote.senderName)：\(quote.text)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.45))
-                    .lineLimit(1)
-                Spacer()
+            HStack(spacing: 0) {
+                Rectangle()
+                    .fill(Noir.gold)
+                    .frame(width: 3, height: 36)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("回复 \(quote.senderName.isEmpty ? "消息" : quote.senderName)")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Noir.gold)
+                        .lineLimit(1)
+                    Text(String(quote.text.prefix(50)))
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .lineLimit(1)
+                }
+                .padding(.leading, 10)
+                Spacer(minLength: 8)
                 Button { self.quote = nil } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white.opacity(0.5))
+                        .frame(width: 32, height: 32)
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel("取消引用")
             }
             .padding(.horizontal, 16)
-            .padding(.vertical, 6)
-            .background(Color.white.opacity(0.04))
+            .padding(.vertical, 8)
+            .background(Noir.noir2)
         }
     }
 
-    // MARK: - 输入区
+    // MARK: - 输入区（引用栏 + 输入栏 + 面板统一衬底，避免切换时露出透明断带）
+
+    private var composerArea: some View {
+        VStack(spacing: 0) {
+            quoteBar
+            inputBar
+            if panel == .actions { actionPanel }
+            if panel == .emoji { emojiPanel }
+            if panel == .stickers { stickerPanel }
+        }
+        .background(
+            LinearGradient(
+                colors: [
+                    Color(red: 0x08/255, green: 0x07/255, blue: 0x0A/255).opacity(0.76),
+                    Color(red: 0x08/255, green: 0x07/255, blue: 0x0A/255).opacity(0.94),
+                ],
+                startPoint: .top, endPoint: .bottom
+            )
+            .ignoresSafeArea(edges: .bottom)
+        )
+    }
+
+    /// 点消息流空白：收起键盘与所有输入面板（对齐安卓点空白退出输入态）
+    private func collapseInputState() {
+        if inputFocused { inputFocused = false }
+        if panel != nil { panel = nil }
+    }
+
+    // MARK: - 输入栏
+
+    /// 有文字且非语音模式 → 发送；否则 + 号展开功能面板（对齐安卓 canSendText）
+    private var canSendText: Bool {
+        !voiceMode && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    private var isEmojiPanelOpen: Bool {
+        panel == .emoji || panel == .stickers
+    }
+
+    private var rightButtonBackground: AnyShapeStyle {
+        if canSendText || voiceMode {
+            return AnyShapeStyle(Color.white.opacity(0.05))
+        }
+        return AnyShapeStyle(LinearGradient(
+            colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine],
+            startPoint: .topLeading, endPoint: .bottomTrailing
+        ))
+    }
 
     private var inputBar: some View {
-        HStack(spacing: 10) {
-            // 左：语音 / 键盘双向切换（最小入口，正式输入区重构归票 07）
+        HStack(spacing: 8) {
+            // 左：语音 / 键盘双向切换
             Button {
                 toggleVoiceMode()
             } label: {
                 Image(systemName: voiceMode ? "keyboard" : "mic")
-                    .font(.system(size: 17))
-                    .foregroundStyle(voiceMode ? Noir.gold : .white.opacity(0.75))
+                    .font(.system(size: 18))
+                    .foregroundStyle(voiceMode ? Noir.gold : Color.white.opacity(0.75))
                     .frame(width: 38, height: 38)
                     .background(voiceMode ? Noir.wine.opacity(0.6) : Color.white.opacity(0.05))
                     .clipShape(Circle())
@@ -750,83 +895,164 @@ struct ChatView: View {
             if voiceMode {
                 voiceCapsule
             } else {
-                TextField("说点什么…", text: $input)
-                    .noirField()
-                    .focused($inputFocused)
-                    .onSubmit { sendText() }
-                Button { sendText() } label: {
-                    Image(systemName: "paperplane.fill")
-                        .font(.system(size: 16))
-                        .foregroundStyle(.white)
-                        .frame(width: 38, height: 38)
-                        .background(LinearGradient(colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine],
-                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .clipShape(Circle())
-                }
-                .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
+                textCapsule
             }
+
+            // 表情按钮（emoji + 表情包二合一入口）
             Button {
-                // 展开面板前先收键盘，两者同槽位互斥（对齐微信/安卓）
-                inputFocused = false
-                withAnimation { panel = panel == .actions ? nil : .actions }
+                toggleEmojiPanel()
             } label: {
-                Image(systemName: panel == .actions ? "xmark" : "plus")
+                Image(systemName: "face.smiling")
                     .font(.system(size: 18))
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(isEmojiPanelOpen ? Noir.gold : Color.white.opacity(0.75))
                     .frame(width: 38, height: 38)
-                    .background(Color.white.opacity(0.05))
+                    .background(isEmojiPanelOpen ? Noir.wine.opacity(0.6) : Color.white.opacity(0.05))
                     .clipShape(Circle())
                     .overlay(Circle().stroke(Noir.hairlineGold, lineWidth: 1))
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel("表情")
+
+            // 有文字 → 发送；无文字（含语音模式）→ + 号展开功能面板
+            Button {
+                handleRightButton()
+            } label: {
+                Image(systemName: canSendText ? "paperplane.fill" : "plus")
+                    .font(.system(size: 17))
+                    .foregroundStyle((canSendText || voiceMode) ? Noir.gold : Color.white)
+                    .frame(width: 38, height: 38)
+                    .background(rightButtonBackground)
+                    .clipShape(Circle())
+                    .overlay(Circle().stroke((canSendText || voiceMode) ? Noir.hairlineGold : Color.clear, lineWidth: 1))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(canSendText ? "发送" : "更多功能")
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 8)
-        .background(Color(red: 0x0C/255, green: 0x0C/255, blue: 0x10/255))
+        .padding(.horizontal, 10)
+        .padding(.vertical, 10)
         .onChange(of: inputFocused) { _, focused in
             // 点输入框弹键盘时收起面板，避免面板被键盘盖住
-            if focused, panel != nil { withAnimation { panel = nil } }
+            if focused, panel != nil { panel = nil }
         }
     }
 
-    // MARK: - 语音（最小录音入口 + 气泡点击播放）
+    private var textCapsule: some View {
+        TextField("", text: $input)
+            .font(.system(size: 13))
+            .foregroundStyle(Noir.ivory)
+            .tint(Noir.crimsonHot)
+            .focused($inputFocused)
+            .submitLabel(.send)
+            .onSubmit { sendText() }
+            .overlay(alignment: .leading) {
+                if input.isEmpty {
+                    Text("说一句只有你们懂的话…")
+                        .font(.system(size: 13))
+                        .foregroundStyle(Color.white.opacity(0.25))
+                        .allowsHitTesting(false)
+                }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .background(Color.white.opacity(0.05))
+            .clipShape(Capsule())
+            .overlay(Capsule().stroke(Noir.hairlineGold, lineWidth: 1))
+    }
+
+    private func handleRightButton() {
+        if canSendText {
+            sendText()
+            return
+        }
+        let opening = panel != .actions
+        if opening {
+            inputFocused = false
+            panel = .actions
+        } else {
+            panel = nil
+        }
+    }
+
+    private func toggleEmojiPanel() {
+        let opening = !isEmojiPanelOpen
+        if opening {
+            cancelVoiceRecording()
+            voiceMode = false
+            inputFocused = false
+            panel = .emoji
+        } else {
+            panel = nil
+        }
+    }
+
+    // MARK: - 语音（按住说话 60s / 上滑取消 / 发送走票 06 + 气泡点击播放）
+
+    private var voiceCapsuleBackground: AnyShapeStyle {
+        if recording {
+            return AnyShapeStyle(cancelArmed ? Noir.noir3 : Noir.crimsonDeep)
+        }
+        return AnyShapeStyle(Color.white.opacity(0.05))
+    }
+
+    private var voiceCapsuleTitle: String {
+        if !recording { return "按住 说话" }
+        return cancelArmed ? "松开取消" : "松手发送 · \(recordSeconds)/60 秒"
+    }
 
     private var voiceCapsule: some View {
-        Text(recording ? "松手发送 · \(recordSeconds)/60 秒" : "按住 说话")
+        Text(voiceCapsuleTitle)
             .font(.system(size: 13))
-            .foregroundStyle(recording ? .white : .white.opacity(0.55))
+            .foregroundStyle(recording ? Color.white : Color.white.opacity(0.55))
             .frame(maxWidth: .infinity)
             .frame(height: 40)
-            .background(recording ? Noir.crimsonDeep : Color.white.opacity(0.05))
-            .overlay(Capsule().stroke(Noir.hairlineGold, lineWidth: 1))
+            .background(voiceCapsuleBackground)
             .clipShape(Capsule())
+            .overlay(Capsule().stroke(cancelArmed ? Noir.gold.opacity(0.7) : Noir.hairlineGold, lineWidth: 1))
             .contentShape(Capsule())
-            .gesture(
-                DragGesture(minimumDistance: 0)
-                    .onChanged { _ in
-                        if !pressStarted { handleVoicePressStart() }
-                    }
-                    .onEnded { _ in
-                        guard pressStarted else { return }
-                        pressStarted = false
-                        if autoSent {
-                            autoSent = false
-                            return
-                        }
-                        finishVoiceRecording(send: true)
-                    }
-            )
+            .gesture(voiceGesture)
+    }
+
+    private var voiceGesture: some Gesture {
+        DragGesture(minimumDistance: 0)
+            .onChanged { value in
+                if !pressStarted {
+                    pressStarted = true
+                    cancelArmed = false
+                    handleVoicePressStart()
+                } else {
+                    cancelArmed = value.translation.height < -60
+                }
+            }
+            .onEnded { _ in
+                guard pressStarted else { return }
+                pressStarted = false
+                let cancelled = cancelArmed
+                cancelArmed = false
+                if autoSent {
+                    autoSent = false
+                    return
+                }
+                if cancelled {
+                    cancelVoiceRecording()
+                } else {
+                    finishVoiceRecording(send: true)
+                }
+            }
     }
 
     private func handleVoicePressStart() {
-        pressStarted = true
         autoSent = false
         recordSeconds = 0
+        cancelArmed = false
         recordToken += 1
         let token = recordToken
         Task { @MainActor in
             if let err = await recorder.start() {
-                if token == recordToken { pressStarted = false }
-                jjtShowToast(err)
+                if token == recordToken {
+                    pressStarted = false
+                    jjtShowToast(err)
+                }
                 return
             }
             // 授权/启动期间手指已松开或页面已离开：取消刚启动的录音，避免麦克风泄漏
@@ -862,6 +1088,7 @@ struct ChatView: View {
         guard recording else { return }
         if auto { autoSent = true }
         recording = false
+        cancelArmed = false
         recordStartedAt = nil
         let r = recorder.stop()
         if send {
@@ -876,13 +1103,11 @@ struct ChatView: View {
     }
 
     private func toggleVoiceMode() {
-        if voiceMode {
-            cancelVoiceRecording()
-        }
+        cancelVoiceRecording()
         voiceMode.toggle()
         if voiceMode {
             inputFocused = false
-            withAnimation { panel = nil }
+            panel = nil
         }
     }
 
@@ -892,6 +1117,7 @@ struct ChatView: View {
         recordTimer = nil
         pressStarted = false
         autoSent = false
+        cancelArmed = false
         if recording { recorder.cancel() }
         recording = false
         recordSeconds = 0
@@ -936,110 +1162,275 @@ struct ChatView: View {
     }
 
     private func sendText() {
-        let t = input
+        let t = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !t.isEmpty else { return }
         input = ""
         vm.sendText(t, quote: quote)
         quote = nil
         // 发送后收起键盘（对齐安卓/微信行为）
         inputFocused = false
+        panel = nil
     }
 
-    // MARK: - 功能面板
+    /// 点击聊天中的活动卡片：选美 → 选美主页；组局 → 组局详情
+    private func openActivityCard(type: String, id: Int64) {
+        collapseInputState()
+        if type == "pageant" {
+            activityOpenTarget = .pageant
+        } else if type == "group_event", id > 0 {
+            activityOpenTarget = .groupEvent(id)
+        }
+    }
+
+    // MARK: - 功能面板（+ 号展开：相册 / 拍照 / 红包 / 礼物→商城 / 活动）
 
     private var actionPanel: some View {
         HStack(spacing: 0) {
-            panelAction("photo", "图片") { panel = nil; showPhotoPicker() }
-            panelAction("face.smiling", "表情") { withAnimation { panel = .stickers } }
-            // 官方号不收礼，不显示礼物入口
-            if !isOfficialPeer {
-                panelAction("gift", "礼物") { panel = nil; showGiftPanel = true }
-            }
-            panelAction("envelope", "红包") { panel = nil; showRedPacketSend = true }
+            functionPanelItem(
+                label: "相册",
+                icon: {
+                    Image(systemName: "photo.on.rectangle")
+                        .font(.system(size: 24))
+                        .foregroundStyle(Noir.gold)
+                },
+                action: { closePanelAndRun { showPhotoPicker() } }
+            )
+            functionPanelItem(
+                label: "拍照",
+                icon: {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(Noir.goldLight)
+                },
+                action: { closePanelAndRun { requestCameraAndPresent() } }
+            )
+            functionPanelItem(
+                label: "红包",
+                icon: { RedPacketIcon() },
+                action: { closePanelAndRun { showRedPacketSend = true } }
+            )
+            functionPanelItem(
+                label: "礼物",
+                icon: {
+                    Image(systemName: "giftcard")
+                        .font(.system(size: 24))
+                        .foregroundStyle(Noir.crimsonHot)
+                },
+                action: { closePanelAndRun { showMall = true } }
+            )
+            functionPanelItem(
+                label: "活动",
+                icon: {
+                    Image(systemName: "trophy.fill")
+                        .font(.system(size: 24))
+                        .foregroundStyle(Noir.goldLight)
+                },
+                action: { closePanelAndRun { showActivityPicker = true } }
+            )
         }
+        .padding(.horizontal, 12)
         .padding(.vertical, 14)
-        .background(Color(red: 0x0C/255, green: 0x0C/255, blue: 0x10/255))
+        .frame(maxWidth: .infinity)
+        .background(Noir.noir2.ignoresSafeArea(edges: .bottom))
     }
 
-    private func panelAction(_ icon: String, _ label: String, action: @escaping () -> Void) -> some View {
+    private func functionPanelItem<Icon: View>(
+        label: String,
+        @ViewBuilder icon: @escaping () -> Icon,
+        action: @escaping () -> Void
+    ) -> some View {
         Button(action: action) {
-            VStack(spacing: 6) {
+            VStack(spacing: 5) {
                 ZStack {
-                    Circle()
-                        .fill(RadialGradient(colors: [Color(red: 0x2E/255, green: 0x0A/255, blue: 0x14/255), Color(red: 0x10/255, green: 0x06/255, blue: 0x0A/255)],
-                                             center: .center, startRadius: 0, endRadius: 26))
-                        .frame(width: 48, height: 48)
-                        .overlay(Circle().stroke(Noir.gold.opacity(0.32), lineWidth: 1))
-                    Image(systemName: icon)
-                        .font(.system(size: 20))
-                        .foregroundStyle(Noir.goldLight)
+                    RoundedRectangle(cornerRadius: 14)
+                        .fill(Noir.noir3)
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(Noir.hairlineGold, lineWidth: 1)
+                    icon()
                 }
+                .frame(width: 50, height: 50)
                 Text(label)
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.white.opacity(0.6))
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.white.opacity(0.5))
+                    .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
+            .padding(.vertical, 4)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - 表情包面板
+    private func closePanelAndRun(_ action: () -> Void) {
+        cancelVoiceRecording()
+        panel = nil
+        inputFocused = false
+        action()
+    }
 
-    @State private var stickerPack = "white"
+    // MARK: - 表情面板（emoji 网格 + 底部入口切表情包；对齐安卓 EmojiPanel）
+
+    private static let chatEmojis: [String] = [
+        "😀", "😂", "🥰", "😘", "😎", "🤔", "😭", "😡",
+        "🥺", "😴", "🤭", "🙄", "😈", "👻", "🖤", "❤️",
+        "🌹", "🥀", "🦇", "🐰", "🔥", "✨", "🌙", "🍷",
+        "🎁", "👏", "🙏", "👌", "✌️", "🤝", "💋", "💐",
+    ]
+
+    private var emojiPanel: some View {
+        VStack(spacing: 0) {
+            ScrollView {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 4), count: 8), spacing: 4) {
+                    ForEach(Self.chatEmojis, id: \.self) { emoji in
+                        Button {
+                            input += emoji
+                        } label: {
+                            Text(emoji)
+                                .font(.system(size: 21))
+                                .frame(maxWidth: .infinity)
+                                .aspectRatio(1, contentMode: .fit)
+                                .contentShape(RoundedRectangle(cornerRadius: 8))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+            Button {
+                panel = .stickers
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "hare.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(Noir.gold)
+                    Text("表情包")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Color.white.opacity(0.7))
+                    Spacer(minLength: 0)
+                    Text("白兔 / 黑兔 ›")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Noir.gold.opacity(0.8))
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .frame(maxWidth: .infinity)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .background(Noir.noir3)
+        }
+        .frame(height: 224)
+        .background(Noir.noir2.ignoresSafeArea(edges: .bottom))
+    }
+
+    // MARK: - 表情包面板（白兔/黑兔双包，对齐安卓 StickerPanel）
+
+    private static let stickerPackKeys = ["white", "black"]
 
     private var stickerPanel: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 16) {
-                ForEach(["white", "black"], id: \.self) { pack in
-                    Text(pack == "white" ? "白兔" : "黑兔")
-                        .font(.system(size: 12, weight: stickerPack == pack ? .bold : .regular))
-                        .foregroundStyle(stickerPack == pack ? Noir.gold : .white.opacity(0.4))
-                        .onTapGesture { stickerPack = pack }
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            let names = StickerAssets.names(pack: stickerPack)
+        VStack(spacing: 0) {
             ScrollView {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 5), spacing: 8) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 5), spacing: 6) {
+                    let names = StickerAssets.names(pack: stickerPack)
                     ForEach(names, id: \.self) { name in
                         if let path = Bundle.main.path(forResource: name, ofType: nil, inDirectory: "stickers/\(stickerPack)"),
                            let ui = UIImage(contentsOfFile: path) {
                             Image(uiImage: ui)
                                 .resizable()
                                 .scaledToFit()
-                                .frame(height: 52)
+                                .padding(4)
+                                .frame(maxWidth: .infinity)
+                                .aspectRatio(1, contentMode: .fit)
+                                .contentShape(Rectangle())
                                 .onTapGesture {
                                     vm.sendSticker(pack: stickerPack, name: name)
-                                    withAnimation { panel = nil }
                                 }
                         }
                     }
                 }
-                .padding(.horizontal, 16)
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
             }
-            .frame(height: 180)
+            HStack(spacing: 0) {
+                ForEach(Self.stickerPackKeys, id: \.self) { pack in
+                    let selected = pack == stickerPack
+                    let label = pack == "white" ? "白兔" : "黑兔"
+                    VStack(spacing: 2) {
+                        Text(label)
+                            .font(.system(size: 12))
+                            .foregroundStyle(selected ? Noir.gold : Color.white.opacity(0.45))
+                        Rectangle()
+                            .fill(selected ? Noir.gold : Color.clear)
+                            .frame(width: 18, height: 2)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
+                    .onTapGesture { stickerPack = pack }
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Noir.noir3)
         }
-        .padding(.top, 8)
-        .background(Color(red: 0x0C/255, green: 0x0C/255, blue: 0x10/255))
+        .frame(height: 280)
+        .background(Noir.noir2.ignoresSafeArea(edges: .bottom))
     }
 
-    // MARK: - 图片发送
+    // MARK: - 图片 / 拍照发送
 
     private func showPhotoPicker() { showSystemPicker = true }
     @State private var showSystemPicker = false
 
+    private func requestCameraAndPresent() {
+        guard ChatCameraAccess.isCameraAvailable else {
+            jjtShowToast("无法打开相机")
+            return
+        }
+        if ChatCameraAccess.isAuthorized {
+            showCamera = true
+        } else if ChatCameraAccess.isNotDetermined {
+            Task { @MainActor in
+                if await ChatCameraAccess.requestAccess() {
+                    showCamera = true
+                } else {
+                    showCameraDenied = true
+                }
+            }
+        } else {
+            showCameraDenied = true
+        }
+    }
+
+    private func sendImage(uiImage: UIImage) {
+        guard let prepared = ImageCompression.prepareForUpload(uiImage) else {
+            jjtShowToast("图片处理失败，请重试")
+            return
+        }
+        // IM 图片消息需要本地文件路径
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("imimg_\(Int(Date().timeIntervalSince1970 * 1000)).\(prepared.ext)")
+        do {
+            try prepared.data.write(to: file)
+            vm.sendImage(localPath: file.path)
+        } catch {
+            jjtShowToast("图片发送失败，请重试")
+        }
+    }
+
     private func sendPickedImage(_ item: PhotosPickerItem?) {
         guard let item else { return }
-        Task {
+        Task { @MainActor in
             guard let data = try? await item.loadTransferable(type: Data.self),
-                  let ui = UIImage(data: data),
-                  let jpeg = ui.jpegData(compressionQuality: 0.85) else { return }
-            // IM 图片消息需要本地文件路径
-            let file = FileManager.default.temporaryDirectory
-                .appendingPathComponent("imimg_\(Int(Date().timeIntervalSince1970)).jpg")
-            try? jpeg.write(to: file)
-            vm.sendImage(localPath: file.path)
+                  let ui = UIImage(data: data) else {
+                photoItem = nil
+                jjtShowToast("图片读取失败，请重试")
+                return
+            }
             photoItem = nil
+            sendImage(uiImage: ui)
         }
     }
 }
