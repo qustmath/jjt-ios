@@ -87,7 +87,7 @@ final class ChatVoiceCache {
         let safeId = Self.safeId(msgId)
         let temp = cacheDir.appendingPathComponent("voice_\(safeId).tmp")
         try? FileManager.default.removeItem(at: temp)
-        elem.downloadSound(temp.path, succ: { [weak self] in
+        elem.downloadSound(temp.path, progress: { _, _ in }, succ: { [weak self] in
             self?.finishDownload(msgId: msgId, safeId: safeId, temp: temp)
         }, fail: { [weak self] code, desc in
             self?.failDownload(msgId: msgId, temp: temp, code: Int(code), desc: desc)
