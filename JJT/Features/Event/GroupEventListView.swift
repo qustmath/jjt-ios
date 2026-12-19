@@ -8,7 +8,7 @@ import SwiftUI
 /// `mode`: `"all"` = 默认进入大厅；`"my"` = 我的组局（初始进入历史标签）。
 /// 票 11/12/13 接入点：`onEventClick` / `onJoinClick` / `onGroupChatClick` / `onResubmitClick` /
 /// `onEditDraftClick` / `onPayClick` / `onCreateClick` / `onNeedPaySettings`。未注入时走 `ListRoute` 默认映射
-/// （现有可用页面兜底，不留死链）；各分支已在 `destinationView` 标注 TODO。
+/// （发起/草稿/重审已接 `CreateGroupEventV2View`；详情暂用现有 `GroupEventDetailView` 兜底，票 12 接管）。
 struct GroupEventListView: View {
 
     var mode: String = "all"
@@ -568,16 +568,34 @@ struct GroupEventListView: View {
         case .detail(let id):
             GroupEventDetailView(eventId: id)
         case .resubmitAudit(let id):
-            // TODO(票 11/13): 替换为重审页（CreateGroupEventV2Screen resubmitId）；
-            // 当前落到可用详情页兜底，避免死链。
-            GroupEventDetailView(eventId: id)
+            CreateGroupEventV2View(
+                resubmitId: id,
+                onBack: { route = nil },
+                onCreated: { _ in
+                    route = nil
+                    vm.switchTab("history")
+                },
+                onNeedPaySettings: onNeedPaySettings
+            )
         case .editDraft(let id):
-            // TODO(票 11/13): 替换为 V2 草稿编辑页（CreateGroupEventV2Screen draftId）；
-            // 当前落到可用详情页兜底，避免死链。
-            GroupEventDetailView(eventId: id)
+            CreateGroupEventV2View(
+                draftId: id,
+                onBack: { route = nil },
+                onCreated: { _ in
+                    route = nil
+                    vm.switchTab("history")
+                },
+                onNeedPaySettings: onNeedPaySettings
+            )
         case .create:
-            // TODO(票 11): 替换为 V2 创建页；当前沿用现有创建页。
-            CreateGroupEventView()
+            CreateGroupEventV2View(
+                onBack: { route = nil },
+                onCreated: { _ in
+                    route = nil
+                    vm.switchTab("history")
+                },
+                onNeedPaySettings: onNeedPaySettings
+            )
         case .groupChat(let imGroupId, let title):
             ChatView(peerId: imGroupId, isGroup: true, title: title)
         }

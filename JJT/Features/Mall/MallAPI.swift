@@ -16,6 +16,10 @@ struct SpuListItem: Decodable, Identifiable {
     let salesCount: Int?
     let deliveryTypes: [Int]?
     let productType: Int?     // 0实物 1虚拟
+    // 组局券字段（V2 选品过滤）
+    let groupEventEnabled: Bool?
+    let groupEventStoreScope: Int?
+    let groupEventStoreIds: [Int64]?
 }
 
 struct SkuProperty: Decodable {
@@ -83,6 +87,15 @@ enum MallAPI {
 
     static func spuDetail(id: Int64) async throws -> SpuDetail {
         try await APIClient.shared.get("app-api/product/spu/get-detail", query: ["id": "\(id)"])
+    }
+
+    /// 批量获得商品 SPU 列表（已购券门店白名单校验用，对齐安卓 spuListByIds）
+    static func spuListByIds(_ ids: [Int64]) async throws -> [SpuListItem] {
+        guard !ids.isEmpty else { return [] }
+        return try await APIClient.shared.get(
+            "app-api/product/spu/list-by-ids",
+            query: ["ids": ids.map { String($0) }.joined(separator: ",")]
+        )
     }
 
     static func categoryList() async throws -> [MallCategory] {

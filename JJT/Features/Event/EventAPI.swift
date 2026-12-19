@@ -34,6 +34,28 @@ struct GroupEventDetailInfo: Decodable {
     let imGroupIdStr: String?
     let imGroupName: String?
     let imGroupAvatar: String?
+    // ===== 组局 V2（草稿回显 / 详情，对齐安卓 GroupEventDetailInfo） =====
+    let mode: Int?
+    let auditStatus: Int?
+    let recruitDeadline: String?
+    let depositRatio: Int?
+    let approvalMode: Int?
+    let remark: String?
+    let endedReason: Int?
+    let totalAmount: Int?
+    let paidAmount: Int?
+    let deductedAmount: Int?
+    let orderStatus: Int?
+    let autoGroup: Bool?
+    let myShareAmount: Int?
+    let myPaidAmount: Int?
+    let joinAmount: Int?
+    let canVerify: Bool?
+    let shortfallAmount: Int?
+    let canTopup: Bool?
+    let canForfeit: Bool?
+    let myJoinStatus: Int?
+    let vouchers: [GroupEventVoucherInfo]?
 }
 
 struct JoinRecordItem: Decodable, Identifiable {
@@ -45,6 +67,20 @@ struct JoinRecordItem: Decodable, Identifiable {
     var id: Int64 { userId }
 }
 
+/// 组局券快照（对齐安卓 GroupEventVoucherInfo）
+struct GroupEventVoucherInfo: Decodable {
+    let id: Int64?
+    let source: Int?
+    let spuId: Int64?
+    let skuId: Int64?
+    let title: String?
+    let cover: String?
+    let price: Int?
+    let quantity: Int?
+    let isMain: Int?
+    let mallOrderId: Int64?
+}
+
 /// 可组局门店
 struct StoreOption: Decodable, Identifiable {
     let id: Int64
@@ -52,6 +88,8 @@ struct StoreOption: Decodable, Identifiable {
     let cover: String?
     let detailAddress: String?
     let businessHours: String?
+    /// 对应的商城自提门店 ID（已购券过滤用，后端票 10 支撑字段）
+    let mallPickupStoreId: Int64?
 }
 
 // MARK: - 请求模型
@@ -95,6 +133,50 @@ struct BindGroupReq: Encodable { let eventId: Int64; let imGroupId: Int64 }
 struct GroupEventV2RetryPayReq: Encodable {
     let id: Int64
     let payPassword: String?
+}
+
+/// 组局 V2 创建/编辑草稿（对齐安卓 GroupEventV2SaveReq / 后端 AppGroupEventV2SaveReqVO）
+struct GroupEventV2SaveReq: Encodable {
+    let id: Int64?
+    let title: String?
+    let eventType: Int?
+    let eventTime: String?
+    let storeId: Int64?
+    let cityCode: Int?
+    let location: String?
+    let participantLimit: Int?
+    let mode: Int
+    let recruitDeadline: String?
+    let depositRatio: Int?
+    let approvalMode: Int?
+    let remark: String?
+    let description: String?
+    let coverImage: String?
+    let images: [String]?
+    let vouchers: [GroupEventV2VoucherReq]?
+    let autoGroup: Bool?
+}
+
+struct GroupEventV2VoucherReq: Encodable {
+    let source: String
+    let spuId: Int64?
+    let skuId: Int64?
+    let quantity: Int?
+    let isMain: Bool?
+    let orderId: Int64?
+}
+
+struct GroupEventV2PublishReq: Encodable {
+    let id: Int64
+    let payPassword: String?
+}
+
+struct GroupEventV2ResubmitAuditReq: Encodable {
+    let id: Int64
+    let title: String?
+    let coverImage: String?
+    let description: String?
+    let images: [String]?
 }
 
 // MARK: - 群组（组局沟通群用，完整群功能在密语阶段补齐）
@@ -387,6 +469,29 @@ enum GroupEventAPI {
             "app-api/social/group-event/v2/retry-pay",
             body: GroupEventV2RetryPayReq(id: id, payPassword: payPassword)
         )
+    }
+
+    /// 创建组局草稿（券只校验可用，不锁单）
+    static func v2Create(_ req: GroupEventV2SaveReq) async throws -> GroupEventInfo {
+        try await APIClient.shared.post("app-api/social/group-event/v2/create", body: req)
+    }
+
+    /// 更新组局草稿
+    static func v2UpdateDraft(_ req: GroupEventV2SaveReq) async throws -> GroupEventInfo {
+        try await APIClient.shared.put("app-api/social/group-event/v2/update-draft", body: req)
+    }
+
+    /// 发布组局（锁券 → 建单 → 发起人首份付款；现金应付为 0 时可不传支付密码）
+    static func v2Publish(id: Int64, payPassword: String?) async throws -> Bool {
+        try await APIClient.shared.post(
+            "app-api/social/group-event/v2/publish",
+            body: GroupEventV2PublishReq(id: id, payPassword: payPassword)
+        )
+    }
+
+    /// 拒审后重新提交审核（仅名称/封面/介绍/图集，不重复扣款）
+    static func v2ResubmitAudit(_ req: GroupEventV2ResubmitAuditReq) async throws -> Bool {
+        try await APIClient.shared.post("app-api/social/group-event/v2/resubmit-audit", body: req)
     }
 
     static func detail(id: Int64) async throws -> GroupEventDetailInfo {

@@ -381,9 +381,9 @@ struct NotificationDestinationView: View {
             case .groupEvent(let eventId):
                 GroupEventDetailView(eventId: eventId)
             case .newGroupEvent:
-                CreateGroupEventView()
+                CreateGroupEventV2View()
             case .editGroupEventDraft(let eventId):
-                CreateGroupEventView(draftId: eventId)
+                CreateGroupEventV2View(draftId: eventId)
             case .orderDetail(let orderId):
                 OrderDetailView(orderId: orderId)
             case .orderList:

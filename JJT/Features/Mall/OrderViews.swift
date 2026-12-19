@@ -80,6 +80,16 @@ struct OrderDetail: Decodable {
     let receiverDetailAddress: String?
     let rabbitCoinPrice: Int?
     let radishCoinPrice: Int?
+    // 组局 V2 已购券资格过滤字段（对齐安卓 OrderDetail）
+    let couponPrice: Int?
+    let pointPrice: Int?
+    let vipPrice: Int?
+    let adjustPrice: Int?
+    let useRabbitCoin: Int?
+    let useRadishCoin: Int?
+    let refundStatus: Int?
+    let groupEventLockId: Int64?
+    let wishId: Int64?
     let items: [OrderItemInfo]?
 
     private enum CodingKeys: String, CodingKey {
@@ -88,7 +98,10 @@ struct OrderDetail: Decodable {
         case logisticsName, logisticsNo, deliveryTime
         case deliveryType, pickUpStoreId, pickUpVerifyCode
         case receiverName, receiverMobile, receiverAreaName, receiverDetailAddress
-        case rabbitCoinPrice, radishCoinPrice, items
+        case rabbitCoinPrice, radishCoinPrice
+        case couponPrice, pointPrice, vipPrice, adjustPrice
+        case useRabbitCoin, useRadishCoin, refundStatus, groupEventLockId, wishId
+        case items
     }
 
     init(from decoder: Decoder) throws {
@@ -118,6 +131,15 @@ struct OrderDetail: Decodable {
         receiverDetailAddress = try c.decodeIfPresent(String.self, forKey: .receiverDetailAddress)
         rabbitCoinPrice = try c.decodeIfPresent(Int.self, forKey: .rabbitCoinPrice)
         radishCoinPrice = try c.decodeIfPresent(Int.self, forKey: .radishCoinPrice)
+        couponPrice = try c.decodeIfPresent(Int.self, forKey: .couponPrice)
+        pointPrice = try c.decodeIfPresent(Int.self, forKey: .pointPrice)
+        vipPrice = try c.decodeIfPresent(Int.self, forKey: .vipPrice)
+        adjustPrice = try c.decodeIfPresent(Int.self, forKey: .adjustPrice)
+        useRabbitCoin = try c.decodeIfPresent(Int.self, forKey: .useRabbitCoin)
+        useRadishCoin = try c.decodeIfPresent(Int.self, forKey: .useRadishCoin)
+        refundStatus = try c.decodeIfPresent(Int.self, forKey: .refundStatus)
+        groupEventLockId = try c.decodeIfPresent(Int64.self, forKey: .groupEventLockId)
+        wishId = try c.decodeIfPresent(Int64.self, forKey: .wishId)
         items = try c.decodeIfPresent([OrderItemInfo].self, forKey: .items)
     }
 }
@@ -143,6 +165,13 @@ func orderStatusText(_ status: Int?) -> String {
 enum OrderAPI {
     static func page(pageNo: Int, status: Int? = nil) async throws -> PageResult<OrderListItem> {
         var query = ["pageNo": "\(pageNo)", "pageSize": "10"]
+        if let status { query["status"] = "\(status)" }
+        return try await APIClient.shared.get("app-api/trade/order/page", query: query)
+    }
+
+    /// 订单分页（自定义页大小；组局选券已购券候选列表用，对齐安卓 orderPage）
+    static func orderPage(pageNo: Int = 1, pageSize: Int = 20, status: Int? = nil) async throws -> PageResult<OrderListItem> {
+        var query = ["pageNo": "\(pageNo)", "pageSize": "\(pageSize)"]
         if let status { query["status"] = "\(status)" }
         return try await APIClient.shared.get("app-api/trade/order/page", query: query)
     }

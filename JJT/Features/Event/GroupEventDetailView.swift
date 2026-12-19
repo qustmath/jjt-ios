@@ -106,7 +106,7 @@ struct GroupEventDetailView: View {
             get: { vm.showEditDraft },
             set: { if !$0 { vm.showEditDraft = false } }
         ), onDismiss: { vm.load(eventId) }) {
-            CreateGroupEventView(draftId: eventId)
+            CreateGroupEventV2View(draftId: eventId)
         }
         // 用户主页
         .fullScreenCover(isPresented: Binding(
