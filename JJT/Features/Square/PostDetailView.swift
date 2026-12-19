@@ -19,6 +19,7 @@ struct PostDetailView: View {
     @State private var showDeleteConfirm = false
     @State private var showShareSheet = false
     @State private var showGiftPanel = false
+    @State private var showReportSheet = false
     @State private var commentToDelete: CommentInfo?
     @StateObject private var payGuard = PayPasswordGuard()
     @State private var showPaySettings = false
@@ -27,8 +28,8 @@ struct PostDetailView: View {
     @State private var profileId: Int64?
     @FocusState private var inputFocused: Bool
 
-    init(postId: Int64) {
-        _vm = StateObject(wrappedValue: PostDetailViewModel(postId: postId))
+    init(postId: Int64, targetCommentId: Int64 = 0) {
+        _vm = StateObject(wrappedValue: PostDetailViewModel(postId: postId, targetCommentId: targetCommentId))
     }
 
     var body: some View {
@@ -37,15 +38,33 @@ struct PostDetailView: View {
 
             if let post = vm.post {
                 VStack(spacing: 0) {
-                    ScrollView {
-                        VStack(spacing: 0) {
-                            heroMedia(post)
-                            contentSection(post)
-                            authorBar(post)
-                            commentsSection
+                    ScrollViewReader { proxy in
+                        ScrollView {
+                            VStack(spacing: 0) {
+                                heroMedia(post)
+                                contentSection(post)
+                                authorBar(post)
+                                commentsSection
+                            }
+                        }
+                        .refreshable { vm.load() }
+                        // 评论深链：滚到目标评论并居中，落位后才开始 2.4s 高亮消退计时
+                        .task(id: vm.focusScrollKey) {
+                            if vm.focusScrollKey > 0, let anchorId = vm.highlightCommentId ?? vm.targetRootId {
+                                try? await Task.sleep(nanoseconds: 150_000_000)
+                                if !Task.isCancelled {
+                                    withAnimation(.easeInOut(duration: 0.35)) {
+                                        proxy.scrollTo("comment-\(anchorId)", anchor: .center)
+                                    }
+                                    try? await Task.sleep(nanoseconds: 350_000_000)
+                                }
+                            }
+                            guard !Task.isCancelled, let clearId = vm.highlightCommentId else { return }
+                            try? await Task.sleep(nanoseconds: 2_400_000_000)
+                            guard !Task.isCancelled else { return }
+                            vm.clearCommentHighlight(id: clearId)
                         }
                     }
-                    .refreshable { vm.load() }
 
                     bottomBar(post)
                 }
@@ -79,6 +98,11 @@ struct PostDetailView: View {
         }
         .jjtPageGestures()
         .onAppear { if vm.post == nil { vm.load() } }
+        .onChange(of: vm.toastMessage) { _, message in
+            guard let message else { return }
+            showToast(message)
+            vm.toastMessage = nil
+        }
         // 彩蛋「静音剧场」：安静读完一篇帖子（停留 8 秒，对齐安卓）
         .task {
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -119,15 +143,28 @@ struct PostDetailView: View {
             .presentationDetents([.medium])
             .presentationBackground(Color(red: 0x14/255, green: 0x14/255, blue: 0x1A/255))
         }
+        // 举报帖子（详情页直接举报，对齐安卓 ContentSection）
+        .sheet(isPresented: $showReportSheet) {
+            ReportSheet { reason, detail in
+                Task {
+                    let ok = (try? await SocialAPI.report(postId: vm.postId, reason: reason, detail: detail)) == true
+                    showToast(ok ? "举报已提交，平台将尽快审核" : "举报失败，请稍后再试")
+                }
+            }
+            .presentationDetents([.medium])
+        }
         // 删除自己的评论（长按触发）
-        .confirmationDialog("删除这条私语？", isPresented: Binding(
+        .confirmationDialog("删除评论", isPresented: Binding(
             get: { commentToDelete != nil },
             set: { if !$0 { commentToDelete = nil } }
         ), titleVisibility: .visible) {
             Button("删除", role: .destructive) {
                 if let c = commentToDelete { vm.deleteComment(c.id) }
+                commentToDelete = nil
             }
             Button("取消", role: .cancel) {}
+        } message: {
+            Text("确定删除这条评论吗？")
         }
         .confirmationDialog("确定删除这条帖子吗？", isPresented: $showDeleteConfirm, titleVisibility: .visible) {
             Button("删除", role: .destructive) {
@@ -368,6 +405,24 @@ struct PostDetailView: View {
                 }
                 .padding(.top, 6)
             }
+            // 举报入口：详情页也能直接举报（非本人帖；对齐安卓）
+            if post.userId != TokenManager.shared.userId {
+                HStack {
+                    Spacer()
+                    Button {
+                        showReportSheet = true
+                    } label: {
+                        Text("举报该帖子")
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.3))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 4)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 8)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
@@ -444,94 +499,68 @@ struct PostDetailView: View {
 
     private var commentsSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // 鎏金线 + 标题
+            // 鎏金线 + 「共 N 条私语」
             Rectangle()
                 .fill(Noir.goldLine)
                 .frame(height: 1)
-                .opacity(0.5)
+                .opacity(0.6)
                 .padding(.horizontal, 20)
-                .padding(.top, 22)
-            HStack(spacing: 8) {
-                Text("WHISPERS")
-                    .font(.system(size: 10, design: .serif).italic())
-                    .tracking(3)
-                    .foregroundStyle(Noir.gold.opacity(0.6))
-                Text("私语")
-                    .font(.system(size: 16, weight: .bold, design: .serif))
-                    .foregroundStyle(Noir.ivory)
-                Text("\(vm.comments.count)")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Noir.textDim)
-                Spacer()
+                .padding(.vertical, 20)
+            Text("共 \(vm.post?.commentCount ?? 0) 条私语")
+                .font(.system(size: 12))
+                .tracking(3)
+                .foregroundStyle(.white.opacity(0.4))
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.leading, 20)
+                .padding(.bottom, 14)
+
+            // 目标评论已删/不可见：帖子照常展示，只在评论区顶部提示
+            if vm.commentTargetMissing {
+                Text("评论已删除或不可见")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color(red: 0xFF/255, green: 0x8F/255, blue: 0xA6/255))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 20)
+                    .padding(.trailing, 20)
+                    .padding(.bottom, 12)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 14)
-            .padding(.bottom, 8)
 
             if vm.comments.isEmpty {
-                Text("还没有私语，来第一句吧")
+                Text("暂无私语，来说点什么吧")
                     .font(.system(size: 12))
                     .foregroundStyle(Noir.textFaint)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 30)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.leading, 20)
+                    .padding(.bottom, 16)
             } else {
-                ForEach(vm.comments) { comment in
-                    commentRow(comment)
+                let currentUserId = TokenManager.shared.userId
+                ForEach(vm.comments) { root in
+                    CommentThreadView(
+                        root: root,
+                        replies: vm.replies[root.id] ?? [],
+                        highlightCommentId: vm.highlightCommentId,
+                        expanded: vm.expandedRoots.contains(root.id),
+                        loading: vm.loadingReplies.contains(root.id),
+                        currentUserId: currentUserId,
+                        onReply: { c in
+                            replyTo = c
+                            inputFocused = true
+                        },
+                        onUserClick: { uid in if uid > 0 { profileId = uid } },
+                        onLike: { c in vm.toggleCommentLike(c) },
+                        onToggleReplies: { vm.toggleReplies(root: root) },
+                        onLoadMoreReplies: { vm.loadMoreReplies(root: root) },
+                        onDelete: { c in commentToDelete = c }
+                    )
+                }
+                if vm.hasMoreComments {
+                    LoadMoreCommentsRow(loading: vm.isLoadingComments) { vm.loadMoreComments() }
+                } else {
+                    Spacer().frame(height: 16)
                 }
             }
         }
         .padding(.bottom, 30)
-    }
-
-    private func commentRow(_ comment: CommentInfo) -> some View {
-        HStack(alignment: .top, spacing: 10) {
-            AppAvatar(url: comment.avatar, size: 32,
-                      frameURL: comment.avatarFrame, frameScale: CGFloat(comment.avatarFrameScale ?? 1.2))
-                .frame(width: 36, height: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(comment.nickname ?? "用户\(comment.userId ?? 0)")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.4))
-                    if let vip = comment.vipLevel {
-                        let c = Noir.tierColor(comment.vipLevelColor)
-                        Text("\(vip) · Lv.\(comment.levelInTier ?? 1)")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(c)
-                            .padding(.horizontal, 5)
-                            .padding(.vertical, 1)
-                            .background(Color(red: 0x0C/255, green: 0x0C/255, blue: 0x10/255).opacity(0.9))
-                            .clipShape(Capsule())
-                            .overlay(Capsule().stroke(c.opacity(0.55), lineWidth: 1))
-                    }
-                    Spacer()
-                    Text(comment.createTime.map(Self.formatTime) ?? "")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Noir.textFaint)
-                }
-                if let pid = comment.parentId, pid > 0,
-                   let parent = vm.comments.first(where: { $0.id == pid }) {
-                    Text("回复 \(parent.nickname ?? "用户\(parent.userId ?? 0)")")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Noir.gold.opacity(0.7))
-                }
-                Text(comment.content)
-                    .font(.system(size: 13))
-                    .lineSpacing(6)
-                    .foregroundStyle(.white.opacity(0.8))
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 7)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            replyTo = comment
-            inputFocused = true
-        }
-        // 长按删除自己的评论（对齐安卓）
-        .onLongPressGesture {
-            if comment.userId == TokenManager.shared.userId { commentToDelete = comment }
-        }
     }
 
     // MARK: - 底部互动栏 + 评论输入
@@ -543,13 +572,33 @@ struct PostDetailView: View {
                 .frame(height: 1)
                 .opacity(0.6)
 
+            if let reply = replyTo {
+                HStack(spacing: 8) {
+                    Text("回复 \(reply.nickname ?? "用户\(reply.userId ?? 0)")")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Noir.gold)
+                    Spacer()
+                    Button {
+                        replyTo = nil
+                    } label: {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Noir.textDim)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+                .background(Noir.wine.opacity(0.3))
+            }
+
             HStack(spacing: 0) {
                 // 评论输入胶囊
                 HStack {
                     Image(systemName: replyTo == nil ? "bubble.left" : "arrowshape.turn.up.left")
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.35))
-                    TextField(replyTo.map { "回复 \($0.nickname ?? "TA")" } ?? "说点暗语…", text: $commentText)
+                    TextField(replyTo.map { "回复 \($0.nickname ?? "TA")" } ?? "说一句暗夜私语…", text: $commentText)
                         .font(.system(size: 13))
                         .foregroundStyle(Noir.ivory)
                         .focused($inputFocused)

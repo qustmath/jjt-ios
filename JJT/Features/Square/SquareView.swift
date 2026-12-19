@@ -551,7 +551,7 @@ private struct PostCard: View {
 
 // MARK: - 举报弹层：预设原因单选 + 可选补充说明（提交后运营在管理端审核成立/驳回）
 
-private struct ReportSheet: View {
+struct ReportSheet: View {
 
     /// 举报预设原因（code 对齐服务端 ReportReasonEnum 与安卓 REPORT_REASONS）
     private static let reasons: [(code: String, label: String)] = [

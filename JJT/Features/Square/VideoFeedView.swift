@@ -133,6 +133,8 @@ private struct VideoPostPageView: View {
     @State private var endObserver: NSObjectProtocol?
     @State private var showComments = false
     @State private var commentText = ""
+    @State private var replyTo: CommentInfo?
+    @State private var commentToDelete: CommentInfo?
     @State private var previewEnded = false
     @State private var toast: String?
     @State private var showGiftPanel = false
@@ -141,6 +143,8 @@ private struct VideoPostPageView: View {
     @State private var showRecharge = false
     /// 作者主页（点底部头像进入；对齐安卓 onUserClick）
     @State private var profileId: Int64?
+    /// 评论面板内点头像进入主页（在 sheet 层级内展示，避免与 sheet 抢呈现）
+    @State private var sheetProfileId: Int64?
 
     init(postId: Int64, active: Bool, onBack: @escaping () -> Void) {
         self.postId = postId
@@ -202,6 +206,11 @@ private struct VideoPostPageView: View {
             player = nil
         }
         .sheet(isPresented: $showComments) { commentsSheet }
+        .onChange(of: vm.toastMessage) { _, message in
+            guard let message else { return }
+            showToast(message)
+            vm.toastMessage = nil
+        }
         // 支付密码守卫（付费视频解锁）；余额不足 → 充值引导
         .payPasswordGuard(payGuard, hint: vm.post.map { "支付 \($0.paidPrice ?? 0) 兔币解锁完整视频" }) { showPaySettings = true }
         .onReceive(NotificationCenter.default.publisher(for: .jjtInsufficientBalance)) { _ in
@@ -494,37 +503,61 @@ private struct VideoPostPageView: View {
             ZStack {
                 Noir.noir.ignoresSafeArea()
                 VStack(spacing: 0) {
-                    List {
-                        ForEach(vm.comments) { c in
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack {
-                                    Text(c.nickname ?? "用户\(c.userId ?? 0)")
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.white.opacity(0.4))
-                                    Spacer()
-                                    Text(c.createTime.map(PostDetailView.formatTime) ?? "")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(Noir.textFaint)
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            if vm.comments.isEmpty {
+                                Text("暂无私语，来说点什么吧")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Noir.textFaint)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(.horizontal, 20)
+                                    .padding(.vertical, 40)
+                            } else {
+                                ForEach(vm.comments) { root in
+                                    CommentThreadView(
+                                        root: root,
+                                        replies: vm.replies[root.id] ?? [],
+                                        highlightCommentId: nil,
+                                        expanded: vm.expandedRoots.contains(root.id),
+                                        loading: vm.loadingReplies.contains(root.id),
+                                        currentUserId: TokenManager.shared.userId,
+                                        onReply: { c in replyTo = c },
+                                        onUserClick: { uid in if uid > 0 { sheetProfileId = uid } },
+                                        onLike: { c in vm.toggleCommentLike(c) },
+                                        onToggleReplies: { vm.toggleReplies(root: root) },
+                                        onLoadMoreReplies: { vm.loadMoreReplies(root: root) },
+                                        onDelete: { c in commentToDelete = c }
+                                    )
                                 }
-                                Text(c.content)
-                                    .font(.system(size: 13))
-                                    .foregroundStyle(.white.opacity(0.8))
+                                if vm.hasMoreComments {
+                                    LoadMoreCommentsRow(loading: vm.isLoadingComments) { vm.loadMoreComments() }
+                                }
                             }
-                            .listRowBackground(Color.clear)
-                        }
-                        if vm.comments.isEmpty {
-                            Text("还没有私语，来第一句吧")
-                                .font(.system(size: 12))
-                                .foregroundStyle(Noir.textFaint)
-                                .frame(maxWidth: .infinity)
-                                .padding(.vertical, 40)
-                                .listRowBackground(Color.clear)
                         }
                     }
-                    .scrollContentBackground(.hidden)
+
+                    if let reply = replyTo {
+                        HStack(spacing: 8) {
+                            Text("回复 \(reply.nickname ?? "用户\(reply.userId ?? 0)")")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Noir.gold)
+                            Spacer()
+                            Button {
+                                replyTo = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 12))
+                                    .foregroundStyle(Noir.textDim)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 6)
+                        .background(Noir.wine.opacity(0.3))
+                    }
 
                     HStack(spacing: 8) {
-                        TextField("说点暗语…", text: $commentText)
+                        TextField(replyTo.map { "回复 \($0.nickname ?? "TA")" } ?? "说一句暗夜私语…", text: $commentText)
                             .font(.system(size: 13))
                             .foregroundStyle(Noir.ivory)
                             .padding(.horizontal, 12)
@@ -543,9 +576,44 @@ private struct VideoPostPageView: View {
                     .padding(.horizontal, 16)
                     .padding(.vertical, 10)
                 }
+                if let toast {
+                    VStack {
+                        Spacer()
+                        Text(toast)
+                            .font(.system(size: 13))
+                            .foregroundStyle(Noir.ivory)
+                            .padding(.horizontal, 20)
+                            .padding(.vertical, 10)
+                            .background(Noir.noir3.opacity(0.95))
+                            .clipShape(Capsule())
+                            .padding(.bottom, 90)
+                    }
+                    .allowsHitTesting(false)
+                }
             }
             .navigationTitle("私语")
             .navigationBarTitleDisplayMode(.inline)
+        }
+        // 长按删除自己的评论（对齐安卓）
+        .confirmationDialog("删除评论", isPresented: Binding(
+            get: { commentToDelete != nil },
+            set: { if !$0 { commentToDelete = nil } }
+        ), titleVisibility: .visible) {
+            Button("删除", role: .destructive) {
+                if let c = commentToDelete { vm.deleteComment(c.id) }
+                commentToDelete = nil
+            }
+            Button("取消", role: .cancel) {}
+        } message: {
+            Text("确定删除这条评论吗？")
+        }
+        .fullScreenCover(isPresented: Binding(
+            get: { sheetProfileId != nil },
+            set: { if !$0 { sheetProfileId = nil } }
+        )) {
+            if let id = sheetProfileId {
+                UserProfileView(userId: id)
+            }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
@@ -553,9 +621,14 @@ private struct VideoPostPageView: View {
 
     private func send() {
         let text = commentText
+        let parentId = replyTo?.id
         Task {
-            if await vm.addComment(content: text, parentId: nil) {
+            if await vm.addComment(content: text, parentId: parentId) {
                 commentText = ""
+                replyTo = nil
+            } else if let err = vm.errorMessage {
+                showToast(err)
+                vm.errorMessage = nil
             }
         }
     }

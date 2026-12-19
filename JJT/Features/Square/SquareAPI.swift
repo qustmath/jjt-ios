@@ -31,12 +31,21 @@ struct CommentInfo: Decodable, Identifiable {
     let content: String
     let parentId: Int64?
     let createTime: Int64?
+    // 两层评论 v2：根评论 id（0=一级）/ 点赞数 / 回复数（仅一级维护）/ 我是否已赞
+    var rootId: Int64?
+    var likeCount: Int?
+    var replyCount: Int?
+    var liked: Bool?
 }
 
 struct CommentReq: Encodable {
     let postId: Int64
     let parentId: Int64?
     let content: String
+}
+
+struct CommentLikeReq: Encodable {
+    let commentId: Int64
 }
 
 /// 发帖请求（对齐安卓 CreatePostReq；nil 字段不编码）
@@ -117,9 +126,33 @@ enum SocialAPI {
         try await APIClient.shared.get("app-api/social/post/comments", query: ["postId": "\(postId)"])
     }
 
-    /// 删除自己的评论
+    /// 删除自己的评论（老接口，保留兼容路径）
     static func deleteComment(id: Int64) async throws -> Bool {
         try await APIClient.shared.delete("app-api/social/post/comment/delete", query: ["id": "\(id)"])
+    }
+
+    /// 删除自己的评论 v2：一级级联删回复
+    static func deleteCommentV2(id: Int64) async throws -> Bool {
+        try await APIClient.shared.delete("app-api/social/post/comment/delete/v2", query: ["id": "\(id)"])
+    }
+
+    /// 两层评论 v2：一级评论分页（含 likeCount/replyCount/liked）
+    static func commentsV2(postId: Int64, pageNo: Int = 1, pageSize: Int = 20) async throws -> PageResult<CommentInfo> {
+        try await APIClient.shared.get("app-api/social/post/comments/v2", query: [
+            "postId": "\(postId)", "pageNo": "\(pageNo)", "pageSize": "\(pageSize)",
+        ])
+    }
+
+    /// 某根评论下的二级回复分页（展开时才拉）
+    static func commentReplies(rootId: Int64, pageNo: Int = 1, pageSize: Int = 50) async throws -> PageResult<CommentInfo> {
+        try await APIClient.shared.get("app-api/social/post/comment/replies", query: [
+            "rootId": "\(rootId)", "pageNo": "\(pageNo)", "pageSize": "\(pageSize)",
+        ])
+    }
+
+    /// 评论点赞/取消（幂等 toggle），返回操作后是否已赞
+    static func likeComment(commentId: Int64) async throws -> Bool {
+        try await APIClient.shared.post("app-api/social/post/comment/like", body: CommentLikeReq(commentId: commentId))
     }
 
     /// 付费解锁帖子（支付密码；解锁后永久可看）
