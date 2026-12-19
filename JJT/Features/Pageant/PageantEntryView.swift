@@ -265,6 +265,8 @@ private struct PageantEntryPage: View {
     @State private var showVoterBoard = false
     /// 点击参赛者头像打开的他人主页
     @State private var profileId: Int64?
+    /// 本页内可见的轻提示（MainTabView 全局 toast 会被 fullScreenCover 遮挡）
+    @State private var localToast: String?
 
     private var pollingID: String { "\(active)-\(scenePhase)" }
 
@@ -299,6 +301,7 @@ private struct PageantEntryPage: View {
                         Spacer().frame(height: 40)
                     }
                 }
+                .scrollDismissesKeyboard(.interactively)
                 .ignoresSafeArea(edges: .top)
             } else if vm.isLoading || vm.loadError == nil {
                 ProgressView().tint(Noir.crimson).scaleEffect(1.3)
@@ -337,6 +340,26 @@ private struct PageantEntryPage: View {
                         Task { await vm.setVoterHidden(entryId, hidden: hidden) }
                     }
                 )
+            }
+
+            if let localToast {
+                VStack {
+                    Text(localToast)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Noir.ivory)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(Noir.noir3.opacity(0.95), in: Capsule())
+                        .padding(.top, 20)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .zIndex(20)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jjtToast)) { note in
+            if let text = note.object as? String {
+                showLocalToast(text)
             }
         }
         .task { await vm.load(entryId) }
@@ -723,6 +746,18 @@ private struct PageantEntryPage: View {
         let vc = UIActivityViewController(activityItems: [image], applicationActivities: nil)
         top.present(vc, animated: true)
     }
+
+    private func showLocalToast(_ text: String) {
+        withAnimation { localToast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await MainActor.run {
+                if localToast == text {
+                    withAnimation { localToast = nil }
+                }
+            }
+        }
+    }
 }
 
 /// 活动未回时只占位/禁用投票区，不阻塞作品详情。
@@ -983,9 +1018,6 @@ private struct PageantVoterBoardOverlay: View {
 
 // MARK: - 投票区：预热期倒计时 / 票池面板（对齐安卓 VoteArea / VoteSection）
 
-/// 购票单次张数上限：与服务端购票 @Max(100) 对齐（投票不再设单次固定上限）
-private let pageantMaxVotesPerRequest = 100
-
 /// 投票区入口：活动未开始（start_time 在将来）时显示秒级开启倒计时，报名/展示不受影响
 private struct VoteArea: View {
 
@@ -1034,15 +1066,61 @@ private struct VoteArea: View {
     }
 }
 
-// MARK: - 票池投票面板（对齐 app-ui v117 / 安卓 VoteSection）
+// MARK: - 票池投票面板（对齐 v252 UI-SPEC 5 / 安卓 VoteSection）
 
 /// 下单页渠道（sheet(item:) 用：type=rabbit/carrot）
 private struct PageantOrderType: Identifiable {
     let id: String
 }
 
-/// 单面板：顶部「目前剩余 X 张票」+ 数量步进 + 红色投票按钮；下方 兔币购票 / 萝贝购票 / 分享获票 三行玻璃票档。
+/// ARGB 色值（0xAARRGGBB，对齐 UI-SPEC 与安卓 Color(0x...)）
+private func pageantEntryColor(_ argb: UInt32) -> Color {
+    Color(
+        red: Double((argb >> 16) & 0xFF) / 255,
+        green: Double((argb >> 8) & 0xFF) / 255,
+        blue: Double(argb & 0xFF) / 255,
+        opacity: Double((argb >> 24) & 0xFF) / 255
+    )
+}
+
+/// 投票面板底：CSS 150° 角度渐变（对齐安卓 drawAngledGradient 150f）
+private struct VotePanelBackground: View {
+    var body: some View {
+        GeometryReader { geo in
+            let w = geo.size.width
+            let h = geo.size.height
+            if w > 0, h > 0 {
+                let theta = 150.0 * .pi / 180.0
+                let dx = CGFloat(sin(theta))
+                let dy = CGFloat(-cos(theta))
+                let length = w * abs(dx) + h * abs(dy)
+                let start = UnitPoint(
+                    x: (w / 2 - dx * length / 2) / w,
+                    y: (h / 2 - dy * length / 2) / h
+                )
+                let end = UnitPoint(
+                    x: (w / 2 + dx * length / 2) / w,
+                    y: (h / 2 + dy * length / 2) / h
+                )
+                Rectangle()
+                    .fill(
+                        LinearGradient(
+                            stops: [
+                                .init(color: pageantEntryColor(0xC73A0A16), location: 0),
+                                .init(color: pageantEntryColor(0xEB10080A), location: 1),
+                            ],
+                            startPoint: start,
+                            endPoint: end
+                        )
+                    )
+            }
+        }
+    }
+}
+
+/// 单面板：顶部「目前剩余 X 张票」+ 数量器 + 红色投票按钮；下方 兔币购票 / 萝贝购票 / 分享获票 三行玻璃票档。
 /// 票池票数来自服务端（购票/分享后即时入池），投票时按 免费→分享→萝贝→兔币 顺序扣票。
+/// 外观对齐 v252 UI-SPEC 第 5 节与安卓 VoteSection。
 private struct VoteSection: View {
     let activity: PageantActivity
     let voting: Bool
@@ -1057,6 +1135,7 @@ private struct VoteSection: View {
     @State private var orderType: PageantOrderType?
     /// 票数不足：提示加票，确认后打开兔币购票
     @State private var showBuyPrompt = false
+    @StateObject private var qtyController = PageantQtyPickerController()
 
     private var freeLeft: Int { activity.freeLeft ?? 0 }
     private var shareChances: Int { activity.shareChances ?? 0 }
@@ -1065,12 +1144,12 @@ private struct VoteSection: View {
     private var total: Int {
         activity.totalTickets ?? (freeLeft + shareChances + carrotTickets + rabbitTickets)
     }
+    private var poolCap: Int { PageantQtyRules.cap(available: total) }
     private var carrotPrice: Int64 { activity.carrotPrice ?? 20 }
     private var rabbitPrice: Int64 { activity.rabbitPrice ?? 10 }
     private var carrotBalance: Int64 { activity.carrotBalance ?? 0 }
     private var rabbitBalance: Int64 { activity.rabbitBalance ?? 0 }
     private var carrotPurchaseLeft: Int { activity.carrotPurchaseLeft ?? 0 }
-    private var rabbitPurchaseLeft: Int { activity.rabbitPurchaseLeft ?? 0 }
     private var shareCap: Int { activity.shareDailyCap ?? 0 }
     private var shareLeft: Int { max(shareCap - (activity.myShareEarned ?? 0), 0) }
 
@@ -1084,7 +1163,7 @@ private struct VoteSection: View {
                     type: order.id,
                     price: order.id == "rabbit" ? rabbitPrice : carrotPrice,
                     balance: order.id == "rabbit" ? rabbitBalance : carrotBalance,
-                    purchaseLeft: order.id == "rabbit" ? rabbitPurchaseLeft : carrotPurchaseLeft,
+                    purchaseLeft: order.id == "rabbit" ? nil : carrotPurchaseLeft,
                     onConfirm: onPurchase,
                     onCarrotInsufficient: onCarrotInsufficient,
                     onNeedRecharge: onNeedRecharge
@@ -1105,57 +1184,78 @@ private struct VoteSection: View {
                      ? "当前没有可用的票。\n是否增加票数？购买兔币票后可继续为 TA 投票。"
                      : "当前最多可投 \(total) 张票。\n是否增加票数？购买兔币票后可投更多。")
             }
-            // 余量变化（投票/购票/轮询）后收敛输入，避免显示超过实际剩余
-            .onChange(of: total) { _, newTotal in
-                if qty > newTotal { qty = max(newTotal, 1) }
+            // 余量变化（投票/购票/轮询）后数量按新上限收敛到 1..poolCap
+            .onChange(of: poolCap) { _, newCap in
+                if qty > newCap { qty = newCap }
+                if qty < 1 { qty = 1 }
             }
     }
 
     private var panel: some View {
         VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+            HStack(alignment: .center, spacing: 10) {
+                VStack(alignment: .leading, spacing: 0) {
+                    HStack(alignment: .firstTextBaseline, spacing: 2) {
                         Text("目前剩余")
-                            .font(.system(size: 11))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Noir.ivory)
+                            .lineLimit(1)
                         Text("\(total)")
-                            .font(.system(size: 18, weight: .bold, design: .serif))
-                            .foregroundStyle(Noir.goldLight)
+                            .font(.system(size: 18, weight: .semibold, design: .serif))
+                            .tracking(0.7)
+                            .foregroundStyle(pageantEntryColor(0xFFE8CF9A))
+                            .lineLimit(1)
                         Text("张票")
-                            .font(.system(size: 11))
+                            .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Noir.ivory)
+                            .lineLimit(1)
                     }
-                    Text("免费 \(freeLeft) · 分享 \(shareChances) · 萝贝 \(carrotTickets) · 兔币 \(rabbitTickets)")
+                    .frame(height: 27)
+                    Spacer().frame(height: 4)
+                    Text("先获票，再为 TA 投票")
                         .font(.system(size: 8.5))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .foregroundStyle(pageantEntryColor(0x85EFE9DD))
                         .lineLimit(1)
-                        .minimumScaleFactor(0.8)
+                        .frame(height: 12.75)
                 }
-                Spacer(minLength: 8)
-                QtyStepper(value: $qty, max: total, enabled: total > 0,
-                           onOverflow: { showBuyPrompt = true })
-                Spacer().frame(width: 8)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+                PageantQtyPicker(
+                    value: qty,
+                    cap: poolCap,
+                    enabled: total > 0,
+                    onChange: { qty = $0 },
+                    onOverflow: {
+                        if total <= PageantQtyRules.singleLimit {
+                            showBuyPrompt = true
+                        } else {
+                            jjtShowToast("单次最多投 100 票")
+                        }
+                    },
+                    controller: qtyController
+                )
+
                 PageantPoolVoteButton(dimmed: total <= 0) {
                     if total <= 0 {
                         showBuyPrompt = true
                     } else {
-                        onVotePool(min(max(qty, 1), total))
+                        let committed = qtyController.commit(currentValue: qty, cap: poolCap, maxDigits: 3)
+                        if committed.didCommit { qty = committed.value }
+                        let n = min(max(committed.value, 1), poolCap)
+                        onVotePool(n)
                     }
                 }
             }
 
-            Spacer().frame(height: 14)
+            Spacer().frame(height: 16)
 
-            // 兔币购票
+            // 兔币购票：不限每日/单次张数（2026-12-16），不显示限购提示行
             VoteTicketRow(
                 title: "兔币购票",
-                hint: rabbitPurchaseLeft > 0
-                    ? "今日还可购 \(rabbitPurchaseLeft) 张 · 单价 \(rabbitPrice) 兔币"
-                    : "今日兔币购票已用完",
+                hint: nil,
                 value: "\(rabbitPrice) 兔币",
                 sub: "每 1 张选票",
-                enabled: rabbitPurchaseLeft > 0,
+                enabled: true,
                 texture: "vote_glass_rabbit"
             ) { orderType = PageantOrderType(id: "rabbit") }
 
@@ -1165,7 +1265,7 @@ private struct VoteSection: View {
             VoteTicketRow(
                 title: "萝贝购票",
                 hint: carrotPurchaseLeft > 0
-                    ? "今日还可购 \(carrotPurchaseLeft) 张 · 单价 \(carrotPrice) 萝贝"
+                    ? "今日还可购买 \(carrotPurchaseLeft) 票"
                     : "今日萝贝购票已用完",
                 value: "\(carrotPrice) 萝贝",
                 sub: "每 1 张选票",
@@ -1186,7 +1286,7 @@ private struct VoteSection: View {
                 VoteTicketRow(
                     title: "分享获票",
                     hint: shareLeft > 0
-                        ? "今日还可分享 \(shareLeft) 次" + (shareChances > 0 ? " · 已有 \(shareChances) 张分享票" : "")
+                        ? "今日剩余 \(shareLeft) 次分享机会"
                         : "今日分享机会已用完",
                     value: "免费 +1 票",
                     sub: "每次分享获得",
@@ -1196,29 +1296,49 @@ private struct VoteSection: View {
             }
 
             Spacer().frame(height: 12)
-            Text("我的兔币 \(rabbitBalance) · 萝贝 \(carrotBalance)")
-                .font(.system(size: 9))
-                .foregroundStyle(.white.opacity(0.25))
-                .frame(maxWidth: .infinity)
-            Text("余额不足自动引导充值")
-                .font(.system(size: 8.5))
-                .foregroundStyle(.white.opacity(0.25))
-                .frame(maxWidth: .infinity)
-                .padding(.top, 4)
+
+            bottomBalanceLine
         }
         .padding(16)
-        .background(LinearGradient(
-            colors: [
-                Color(red: 0x3A / 255, green: 0x0A / 255, blue: 0x16 / 255).opacity(0.78),
-                Color(red: 0x10 / 255, green: 0x08 / 255, blue: 0x0A / 255).opacity(0.92),
-            ],
-            startPoint: .topLeading, endPoint: .bottomTrailing))
+        .padding(1)
+        .frame(maxWidth: .infinity)
+        .background(VotePanelBackground())
         .clipShape(RoundedRectangle(cornerRadius: 26))
-        .overlay(RoundedRectangle(cornerRadius: 26).stroke(Noir.crimson.opacity(0.42), lineWidth: 1))
+        .overlay(
+            RoundedRectangle(cornerRadius: 26)
+                .strokeBorder(pageantEntryColor(0x6BC41230), lineWidth: 1)
+        )
+    }
+
+    private var bottomBalanceLine: some View {
+        let baseColor = pageantEntryColor(0x7AEFE9DD)
+        let numberColor = pageantEntryColor(0xB3C9A45C)
+        return HStack(alignment: .firstTextBaseline, spacing: 0) {
+            Text("数量同时用于购票与投票 · 我的兔币 ")
+                .font(.system(size: 10))
+                .foregroundStyle(baseColor)
+                .lineLimit(1)
+            Text("\(rabbitBalance)")
+                .font(.system(size: 10))
+                .tracking(0.4)
+                .foregroundStyle(numberColor)
+                .lineLimit(1)
+            Text(" · 萝贝 ")
+                .font(.system(size: 10))
+                .foregroundStyle(baseColor)
+                .lineLimit(1)
+            Text("\(carrotBalance)")
+                .font(.system(size: 10))
+                .tracking(0.4)
+                .foregroundStyle(numberColor)
+                .lineLimit(1)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: 16.25)
     }
 }
 
-/// 顶部投票按钮：复用 UI 稿红色底图，票池为空置灰（仍可点：弹加票提示）
+/// 顶部投票按钮：复用 UI 稿红色底图，票池为空置灰（整体透明 30%、底图去饱和 55%；仍可点：弹加票提示）
 private struct PageantPoolVoteButton: View {
     let dimmed: Bool
     let action: () -> Void
@@ -1233,17 +1353,17 @@ private struct PageantPoolVoteButton: View {
                 Image("vote_red_button")
                     .resizable()
                     .frame(width: 68, height: 40)
-                    .saturation(dimmed ? 0 : 1)
-                    .opacity(dimmed ? 0.5 : 1)
+                    .saturation(dimmed ? 0.55 : 1)
                 Text("投票")
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(dimmed ? Color.white.opacity(0.5) : Color.white)
+                    .foregroundStyle(.white)
             }
             .frame(width: 68, height: 40)
             .clipShape(Capsule())
+            .opacity(dimmed ? 0.3 : 1)
             .contentShape(Capsule())
         }
-        .buttonStyle(PageantPressStyle(scale: 0.94))
+        .buttonStyle(PageantPressStyle(scale: 0.94, active: !dimmed))
     }
 }
 
@@ -1252,12 +1372,15 @@ private struct PageantPoolVoteButton: View {
 private struct VoteTicketRow: View {
 
     let title: String
-    let hint: String
+    /// 左侧提示行；nil 不显示该行（兔币购票已取消限购提示）
+    let hint: String?
     let value: String
     let sub: String
     let enabled: Bool
     let texture: String
     let action: () -> Void
+
+    private var shadowColor: Color { pageantEntryColor(0xA628000C) }
 
     var body: some View {
         Button(action: action) {
@@ -1272,36 +1395,54 @@ private struct VoteTicketRow: View {
                     .saturation(enabled ? 1 : 0)
                     .opacity(enabled ? 1 : 0.45)
                 HStack(spacing: 0) {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 0) {
                         Text(title)
                             .font(.system(size: 14, weight: .semibold))
+                            .tracking(0.35)
                             .foregroundStyle(enabled ? Color.white : Color.white.opacity(0.35))
-                        Text(hint)
-                            .font(.system(size: 9))
-                            .foregroundStyle(enabled ? Color.white.opacity(0.7) : Color.white.opacity(0.25))
                             .lineLimit(1)
+                            .frame(height: 21)
+                            .shadow(color: shadowColor, radius: 3, x: 0, y: 1)
+                        if let hint, !hint.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            Spacer().frame(height: 4)
+                            Text(hint)
+                                .font(.system(size: 10))
+                                .foregroundStyle(enabled ? Color.white.opacity(0.7) : Color.white.opacity(0.25))
+                                .lineLimit(1)
+                                .frame(height: 15)
+                        }
                     }
                     Spacer(minLength: 8)
-                    VStack(alignment: .trailing, spacing: 3) {
+                    VStack(alignment: .trailing, spacing: 0) {
                         Text(value)
                             .font(.system(size: 14, weight: .semibold))
+                            .tracking(0.35)
                             .foregroundStyle(enabled
-                                             ? Color(red: 0xFF / 255, green: 0xE2 / 255, blue: 0xA1 / 255)
+                                             ? pageantEntryColor(0xFFFFE2A1)
                                              : Color.white.opacity(0.3))
+                            .lineLimit(1)
+                            .frame(height: 21)
+                            .shadow(color: shadowColor, radius: 3, x: 0, y: 1)
+                        Spacer().frame(height: 4)
                         Text(sub)
-                            .font(.system(size: 9))
+                            .font(.system(size: 10))
                             .foregroundStyle(enabled ? Color.white.opacity(0.65) : Color.white.opacity(0.22))
+                            .lineLimit(1)
+                            .frame(height: 15)
                     }
                 }
-                .padding(.horizontal, 24)
+                .padding(.horizontal, 28)
             }
             .frame(maxWidth: .infinity)
             .frame(height: 62)
             .clipShape(Capsule())
-            .overlay(Capsule().stroke(Color.white.opacity(enabled ? 0.12 : 0.08), lineWidth: 1))
+            .overlay(Capsule().strokeBorder(
+                Color.white.opacity(enabled ? 0.12 : 0.08),
+                lineWidth: 1
+            ))
             .contentShape(Capsule())
         }
-        .buttonStyle(PageantPressStyle(scale: 0.972))
+        .buttonStyle(PageantPressStyle(scale: 0.972, active: enabled))
         .disabled(!enabled)
     }
 }
@@ -1312,13 +1453,15 @@ private struct PageantPurchaseSheet: View {
     let type: String
     let price: Int64
     let balance: Int64
-    let purchaseLeft: Int
+    /// 每日剩余可购张数；nil 表示不限购（兔币购票）
+    let purchaseLeft: Int?
     let onConfirm: (String, Int, String?) async throws -> Void
     let onCarrotInsufficient: () -> Void
     let onNeedRecharge: () -> Void
 
     @Environment(\.dismiss) private var dismiss
     @StateObject private var payGuard = PayPasswordGuard()
+    @StateObject private var qtyController = PageantQtyPickerController()
     @State private var count = 1
     @State private var submitting = false
     @State private var errorText: String?
@@ -1326,9 +1469,28 @@ private struct PageantPurchaseSheet: View {
 
     private var isRabbit: Bool { type == "rabbit" }
     private var label: String { isRabbit ? "兔币" : "萝贝" }
-    private var maxCount: Int { max(min(purchaseLeft, pageantMaxVotesPerRequest), 1) }
+    private var cap: Int {
+        if let left = purchaseLeft {
+            return PageantQtyRules.cap(available: left)
+        }
+        return PageantQtyRules.purchaseUnlimitedCap
+    }
+    private var maxDigits: Int { purchaseLeft == nil ? 6 : 3 }
     private var total: Int64 { Int64(count) * price }
     private var enough: Bool { balance >= total }
+    private var purchaseAllowed: Bool {
+        if let left = purchaseLeft { return left > 0 }
+        return true
+    }
+    private var canSubmit: Bool {
+        enough && !submitting && count >= 1 && purchaseAllowed
+    }
+    private var subtitle: String {
+        if let left = purchaseLeft {
+            return "\(price) \(label)/张 · 今日还可购买 \(left) 张"
+        }
+        return "\(price) \(label)/张"
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -1337,7 +1499,7 @@ private struct PageantPurchaseSheet: View {
                 .foregroundStyle(Noir.ivory)
                 .frame(maxWidth: .infinity, alignment: .leading)
             Spacer().frame(height: 4)
-            Text("\(price) \(label)/张 · 今日还可购买 \(purchaseLeft) 张")
+            Text(subtitle)
                 .font(.system(size: 11))
                 .foregroundStyle(.white.opacity(0.45))
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1348,7 +1510,17 @@ private struct PageantPurchaseSheet: View {
                     .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.7))
                 Spacer()
-                QtyStepper(value: $count, max: maxCount, enabled: !submitting)
+                PageantQtyPicker(
+                    value: count,
+                    cap: cap,
+                    enabled: !submitting,
+                    onChange: { count = $0 },
+                    onOverflow: nil,
+                    controller: qtyController,
+                    maxDigits: maxDigits,
+                    // 手动输入时应付/余额/按钮金额实时跟着输入变化
+                    onLiveChange: { count = $0 }
+                )
             }
 
             Spacer().frame(height: 16)
@@ -1397,8 +1569,8 @@ private struct PageantPurchaseSheet: View {
                 .background(Capsule().fill(Color(red: 0xC4 / 255, green: 0x12 / 255, blue: 0x30 / 255)))
             }
             .buttonStyle(.plain)
-            .disabled(!enough || submitting || purchaseLeft <= 0)
-            .opacity(enough ? 1 : 0.45)
+            .disabled(!canSubmit)
+            .opacity(canSubmit ? 1 : 0.45)
 
             if !enough {
                 Button {
@@ -1423,6 +1595,9 @@ private struct PageantPurchaseSheet: View {
         .padding(.horizontal, 20)
         .padding(.top, 18)
         .padding(.bottom, 28)
+        .onChange(of: cap) { _, newCap in
+            if count > newCap { count = newCap }
+        }
         .onReceive(NotificationCenter.default.publisher(for: .jjtInsufficientBalance)) { _ in
             // 兔币余额不足：守卫已关密码弹窗，这里退出下单页并转充值
             dismissThen(onNeedRecharge)
@@ -1438,19 +1613,24 @@ private struct PageantPurchaseSheet: View {
     }
 
     private func submit() {
-        guard !submitting, enough, purchaseLeft > 0 else { return }
+        guard !submitting, purchaseAllowed else { return }
         errorText = nil
+        // 先提交输入态，按收敛后的值计价/提交（与输入框展示一致）
+        let result = qtyController.commit(currentValue: count, cap: cap, maxDigits: maxDigits)
+        if result.didCommit { count = result.value }
+        let n = min(max(result.value, 1), cap)
+        guard balance >= Int64(n) * price else { return }
         if isRabbit {
             // 兔币购票是真金消费，先验支付密码（守卫内部处理未设置/余额不足）
             payGuard.require { pwd in
-                try await onConfirm(type, count, pwd)
+                try await onConfirm(type, n, pwd)
                 dismiss()
             }
         } else {
             submitting = true
             Task {
                 do {
-                    try await onConfirm(type, count, nil)
+                    try await onConfirm(type, n, nil)
                     dismiss()
                 } catch let e as APIError {
                     if case .business(let code, _) = e, code == WALLET_INSUFFICIENT_BALANCE_CODE {
@@ -1614,53 +1794,15 @@ private struct PageantCarrotTaskDialog: View {
     }
 }
 
-// MARK: - 数量步进器（对齐安卓 QtyStepper）
-
-private struct QtyStepper: View {
-    @Binding var value: Int
-    let max: Int
-    var enabled: Bool = true
-    /// 到达上限仍点 + 时回调（投票区用来弹「票数不足」；购票不传）
-    var onOverflow: (() -> Void)? = nil
-
-    var body: some View {
-        HStack(spacing: 0) {
-            stepperBtn("-") { value = Swift.max(value - 1, 1) }
-                .disabled(!enabled || value <= 1)
-            Text("\(value)")
-                .font(.system(size: 16))
-                .foregroundStyle(enabled ? Noir.ivory : Noir.ivory.opacity(0.3))
-                .frame(width: 40)
-            stepperBtn("+") {
-                if value >= Swift.max(max, 1) {
-                    onOverflow?()
-                } else {
-                    value += 1
-                }
-            }
-        }
-    }
-
-    private func stepperBtn(_ text: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(text)
-                .font(.system(size: 14))
-                .foregroundStyle(.white.opacity(enabled ? 0.6 : 0.2))
-                .frame(width: 28, height: 28)
-                .overlay(Circle().stroke(Color.white.opacity(enabled ? 0.15 : 0.06), lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .disabled(!enabled)
-    }
-}
-
 /// 按压回弹（对齐安卓 press scale 120ms）
 private struct PageantPressStyle: ButtonStyle {
     var scale: CGFloat = 0.96
+    /// 不可按压态（如票池为空的置灰投票按钮）不缩放
+    var active: Bool = true
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .scaleEffect(configuration.isPressed ? scale : 1)
+            .scaleEffect(configuration.isPressed && active ? scale : 1)
             .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
     }
 }
