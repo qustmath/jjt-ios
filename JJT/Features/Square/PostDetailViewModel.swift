@@ -26,8 +26,11 @@ final class PostDetailViewModel: ObservableObject {
     @Published var highlightCommentId: Int64?
     @Published var commentTargetMissing = false
     @Published var focusScrollKey = 0
+    /// 举报通知（report_author）进入：展示最近一条举报反馈
+    @Published var reportFeedback: PostReportFeedback?
 
     let postId: Int64
+    let showReportFeedback: Bool
     private let targetCommentId: Int64
     private var didFocusInitialTarget = false
     /// 同一评论点赞请求未返回前忽略重复点击，避免重复计数
@@ -35,9 +38,10 @@ final class PostDetailViewModel: ObservableObject {
     /// 评论列表代次：整表重拉时递增，丢弃旧请求（懒加载/分页/回复）回包
     private var commentEpoch = 0
 
-    init(postId: Int64, targetCommentId: Int64 = 0) {
+    init(postId: Int64, targetCommentId: Int64 = 0, showReportFeedback: Bool = false) {
         self.postId = postId
         self.targetCommentId = targetCommentId
+        self.showReportFeedback = showReportFeedback
     }
 
     func load() {
@@ -48,6 +52,9 @@ final class PostDetailViewModel: ObservableObject {
                 post = p
                 isLoading = false
                 errorMessage = nil
+                if showReportFeedback {
+                    reportFeedback = try? await SocialAPI.reportFeedback(postId: postId)
+                }
                 async let f: () = checkFollow(authorId: p.userId)
                 await loadComments()
                 if !didFocusInitialTarget, targetCommentId > 0 {

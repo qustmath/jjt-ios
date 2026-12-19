@@ -134,6 +134,11 @@ enum GroupAPI {
         try await APIClient.shared.get("app-api/im/group/get", query: ["imGroupId": imGroupId])
     }
 
+    /// 按内部群 id 查群信息（站内通知跳转群聊时换取 imGroupId，对齐安卓 GroupApi.get(id = ...)）
+    static func get(id: Int64) async throws -> GroupInfo {
+        try await APIClient.shared.get("app-api/im/group/get", query: ["id": String(id)])
+    }
+
     static func list() async throws -> [GroupInfo] {
         try await APIClient.shared.get("app-api/im/group/list")
     }

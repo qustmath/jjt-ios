@@ -95,6 +95,18 @@ struct PostReportReq: Encodable {
     let detail: String?
 }
 
+/// 帖子作者看到的举报反馈（/social/post/report/feedback；仅作者本人，对齐安卓 PostReportFeedback）
+struct PostReportFeedback: Decodable {
+    let id: Int64?
+    let reason: String?
+    let reasonDetail: String?
+    /// 0 待核实 / 1 举报成立 / 2 举报驳回
+    let status: Int?
+    let handleResult: String?
+    let handleTime: Int64?
+    let createTime: Int64?
+}
+
 enum SocialAPI {
 
     /// 帖子流（tab: recommend/newest/follow；推荐 tab 已授权定位时带浏览者经纬度做同城加分，ADR 0013；mediaType=video 只取视频帖）
@@ -208,6 +220,11 @@ enum SocialAPI {
     /// 举报帖子：预设原因 + 可选补充说明，提交后进待审由运营审核；按 (会员, 帖子) 唯一，重复举报幂等
     static func report(postId: Int64, reason: String, detail: String?) async throws -> Bool {
         try await APIClient.shared.post("app-api/social/post/report", body: PostReportReq(postId: postId, reason: reason, detail: detail))
+    }
+
+    /// 帖子作者查看最近一条举报反馈（仅作者本人；举报通知跳转详情后展示）
+    static func reportFeedback(postId: Int64) async throws -> PostReportFeedback {
+        try await APIClient.shared.get("app-api/social/post/report/feedback", query: ["postId": "\(postId)"])
     }
 
     /// 发帖话题补全：按输入（归一化后包含匹配）匹配正常状态话题，按使用次数降序；禁用话题不出现（ADR 0014）

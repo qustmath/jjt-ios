@@ -20,6 +20,7 @@ struct PostDetailView: View {
     @State private var showShareSheet = false
     @State private var showGiftPanel = false
     @State private var showReportSheet = false
+    @State private var reportFeedbackDismissed = false
     @State private var commentToDelete: CommentInfo?
     @StateObject private var payGuard = PayPasswordGuard()
     @State private var showPaySettings = false
@@ -28,8 +29,12 @@ struct PostDetailView: View {
     @State private var profileId: Int64?
     @FocusState private var inputFocused: Bool
 
-    init(postId: Int64, targetCommentId: Int64 = 0) {
-        _vm = StateObject(wrappedValue: PostDetailViewModel(postId: postId, targetCommentId: targetCommentId))
+    init(postId: Int64, targetCommentId: Int64 = 0, showReportFeedback: Bool = false) {
+        _vm = StateObject(wrappedValue: PostDetailViewModel(
+            postId: postId,
+            targetCommentId: targetCommentId,
+            showReportFeedback: showReportFeedback
+        ))
     }
 
     var body: some View {
@@ -102,6 +107,15 @@ struct PostDetailView: View {
             guard let message else { return }
             showToast(message)
             vm.toastMessage = nil
+        }
+        // 作者从举报通知进入：展示最近一条举报反馈
+        .alert("举报反馈", isPresented: Binding(
+            get: { vm.showReportFeedback && !reportFeedbackDismissed && vm.reportFeedback != nil },
+            set: { if !$0 { reportFeedbackDismissed = true } }
+        )) {
+            Button("知道了", role: .cancel) { reportFeedbackDismissed = true }
+        } message: {
+            Text(reportFeedbackMessage)
         }
         // 彩蛋「静音剧场」：安静读完一篇帖子（停留 8 秒，对齐安卓）
         .task {
@@ -201,6 +215,26 @@ struct PostDetailView: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             await MainActor.run { withAnimation { toast = nil } }
         }
+    }
+
+    /// 举报反馈弹窗文案（对齐安卓 PostDetailScreen 举报反馈 AlertDialog）
+    private var reportFeedbackMessage: String {
+        guard let fb = vm.reportFeedback else { return "" }
+        let statusText: String
+        switch fb.status ?? 0 {
+        case 1: statusText = "举报成立"
+        case 2: statusText = "举报驳回"
+        default: statusText = "平台已收到，正在核实"
+        }
+        var lines = ["举报原因：\(fb.reason ?? "其他")"]
+        if let detail = fb.reasonDetail, !detail.isEmpty {
+            lines.append("补充说明：\(detail)")
+        }
+        lines.append("处理状态：\(statusText)")
+        if let result = fb.handleResult, !result.isEmpty {
+            lines.append("处理说明：\(result)")
+        }
+        return lines.joined(separator: "\n")
     }
 
     // MARK: - 1. 媒体区

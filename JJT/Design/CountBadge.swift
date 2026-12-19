@@ -5,6 +5,8 @@ import SwiftUI
 struct CountBadge: View {
 
     let count: Int
+    /// 角标底色（默认酒红；系统消息页互动消息卡对齐安卓用 #D01F3E）
+    var background: Color = Noir.crimsonHot
 
     var body: some View {
         if count > 0 {
@@ -15,7 +17,7 @@ struct CountBadge: View {
                 .foregroundStyle(.white)
                 .lineLimit(1)
                 .frame(width: diameter, height: diameter)
-                .background(Circle().fill(Noir.crimsonHot))
+                .background(Circle().fill(background))
                 .accessibilityLabel("未读\(count)条")
         }
     }

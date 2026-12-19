@@ -11,6 +11,8 @@ struct ConversationListView: View {
     @State private var tab = 0
     @State private var showCreateGroup = false
     @State private var showSearchGroup = false
+    /// 系统消息页入口（票 02；票 08 消息首页重写后由 4 卡「系统消息」承接）
+    @State private var showNotifications = false
 
     /// 跳转目标（fullScreenCover 用 Binding 呈现）
     struct ChatTarget {
@@ -35,6 +37,21 @@ struct ConversationListView: View {
                         .tracking(2.2)
                         .foregroundStyle(.white.opacity(0.25))
                     Spacer()
+                    Button { showNotifications = true } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "bell")
+                                .font(.system(size: 12, weight: .medium))
+                            Text("系统消息")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(Noir.goldLight)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.05))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Noir.hairlineGold, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
                 }
                 .padding(.horizontal, 20)
                 .padding(.top, 20)
@@ -78,6 +95,9 @@ struct ConversationListView: View {
         }
         .fullScreenCover(isPresented: $showSearchGroup, onDismiss: { Task { await vm.load() } }) {
             SearchGroupView()
+        }
+        .fullScreenCover(isPresented: $showNotifications, onDismiss: { Task { await vm.load() } }) {
+            NotificationScreen()
         }
     }
 
