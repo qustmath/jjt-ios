@@ -98,18 +98,18 @@ struct YzhSignWebView: View {
                 ProgressView().tint(Noir.gold)
             }
 
-            if let loadError {
+            if let message = loadError {
                 VStack(spacing: 12) {
                     Text("签约页面加载失败")
                         .font(.system(size: 15, weight: .semibold))
                         .foregroundStyle(Noir.ivory)
-                    Text(loadError)
+                    Text(message)
                         .font(.system(size: 12))
                         .foregroundStyle(.white.opacity(0.5))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 24)
                     Button {
-                        loadError = nil
+                        self.loadError = nil
                         isLoading = true
                         reloadToken += 1
                     } label: {

@@ -556,7 +556,7 @@ final class WithdrawViewModel: ObservableObject {
             }
             return url
         } catch {
-            error = errorMessage(error)
+            self.error = errorMessage(error)
             return nil
         }
     }
