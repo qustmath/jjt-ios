@@ -104,13 +104,24 @@ struct ChatBackgroundFill: View {
     }
 }
 
-/// 内置预制图兜底（服务端未配置时与 Android 三张内置图同名；
-/// iOS 资源目录未打包原图时用同色系暗夜渐变呈现，避免入口空白）
+/// 内置预制图兜底（服务端未配置时与 Android 三张内置图同名）：
+/// 优先使用 Assets.xcassets 中的 Android 同款原图；资源缺失时退回同色系暗夜渐变。
 private struct ChatBackgroundBuiltin: View {
 
     let name: String
 
     var body: some View {
+        if let ui = UIImage(named: name) {
+            Image(uiImage: ui)
+                .resizable()
+                .scaledToFill()
+        } else {
+            fallback
+        }
+    }
+
+    @ViewBuilder
+    private var fallback: some View {
         switch name {
         case "chat_bg_velvet":
             ZStack {

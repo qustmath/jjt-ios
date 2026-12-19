@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "chat_bg_castle.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

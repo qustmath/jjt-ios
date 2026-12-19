@@ -109,7 +109,7 @@ final class ImManager: NSObject {
     func ensureLoggedIn() async throws {
         if isLoggedIn { return }
         let sig = try await ImAPI.userSig(userId: TokenManager.shared.userId ?? 0)
-        try await initAndLogin(userSig: userSig)
+        try await initAndLogin(userSig: sig)
     }
 
     func logout() {

@@ -336,6 +336,12 @@ final class ChatViewModel: ObservableObject {
             m.imageWidth = Int(large?.width ?? 0)
             m.imageHeight = Int(large?.height ?? 0)
             return m
+        case .ELEM_TYPE_VIDEO:
+            // 视频消息占位（同 Android base("[视频]")）：供查找结果定位/历史占位，不丢消息
+            return base("[视频]")
+        case .ELEM_TYPE_SOUND:
+            // 语音占位（票 06 接入完整语音发送/解析后替换）：保证查找定位与历史不丢语音消息
+            return base("[语音]")
         case .ELEM_TYPE_CUSTOM:
             guard let data = msg.customElem?.data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
