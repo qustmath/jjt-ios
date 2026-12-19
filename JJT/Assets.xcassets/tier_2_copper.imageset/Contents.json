@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "tier_2_copper.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}
