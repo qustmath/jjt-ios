@@ -86,6 +86,12 @@ final class ChatViewModel: ObservableObject {
     // 群聊资料（公告横幅 / @ 选择器 / 群送礼收礼人）
     @Published var groupNotice: String?
     @Published var groupMembers: [GroupMember] = []
+    /// 群标签（聊天页头部副标题 chips，最多展示 3 个）
+    @Published var groupTags: [String] = []
+    /// 当前会话已置顶：标题旁显示角标
+    @Published var isPinned = false
+    /// 打开时发现群在 IM 侧已不存在 / 群状态异常
+    @Published var groupDeleted = false
     /// 我在群里的角色（1=群主 2=管理员 3=普通），管理员/群主可 @所有人
     @Published var myGroupRole: Int?
     /// 当前待发送的 @ 目标（IM ID 集合；@所有人 = ImManager.atAll）
@@ -152,16 +158,13 @@ final class ChatViewModel: ObservableObject {
             }
         }
 
-        // 群聊：拉群资料（公告/成员/我的角色）
+        // 群聊：拉群资料（公告/成员/我的角色/群头像/标签），并校验群未删除
         if isGroup {
-            Task {
-                guard let info = try? await GroupAPI.get(imGroupId: peerId) else { return }
-                groupNotice = (info.notice?.isEmpty == false) ? info.notice : nil
-                if peerName == nil, let name = info.name { peerName = name }
-                let ms = (try? await GroupAPI.members(groupId: info.id)) ?? []
-                groupMembers = ms
-                myGroupRole = ms.first { $0.userId == TokenManager.shared.userId }?.role
-            }
+            Task { await loadGroupMeta(peerId) }
+        }
+        // 进入会话即清未读：群聊从「群聊总览」进入不经过消息首页，不在这里清会一直挂着
+        if ImManager.shared.isLoggedIn {
+            markRead()
         }
 
         // 新消息监听（按当前会话过滤）
@@ -190,8 +193,9 @@ final class ChatViewModel: ObservableObject {
                 }
                 isImReady = true
                 syncImProfile()
-                await loadHistory()
                 markRead()
+                await loadHistory()
+                await loadConversationFlags()
             } catch {
                 self.error = error.localizedDescription
             }
@@ -202,6 +206,59 @@ final class ChatViewModel: ObservableObject {
     func markRead() {
         let convId = isGroup ? "group_\(peerId)" : "c2c_\(peerId)"
         ImManager.shared.markRead(conversationID: convId)
+    }
+
+    /// 刷新会话置顶状态（聊天信息页切换置顶后回到聊天页同步头部角标）
+    func refreshConversationFlags() {
+        Task { await loadConversationFlags() }
+    }
+
+    private func loadConversationFlags() async {
+        try? await ImManager.shared.ensureLoggedIn()
+        let convId = isGroup ? "group_\(peerId)" : "c2c_\(peerId)"
+        let flags = await ImManager.shared.conversationFlags(conversationID: convId)
+        isPinned = flags.pinned
+    }
+
+    /// 刷新群资料（群信息页保存资料后回到聊天页同步群头像/标签）
+    func refreshGroupMeta() {
+        guard isGroup, !peerId.isEmpty else { return }
+        Task { await loadGroupMeta(peerId) }
+    }
+
+    /// 群聊资料加载（对齐安卓 ChatViewModel.loadGroupMembers + checkGroupDeletedInIm）：
+    /// 封面优先其次群头像写入 peerAvatar；后台无记录时以 IM 群是否存在为准。
+    private func loadGroupMeta(_ imGroupId: String) async {
+        do {
+            let info = try await GroupAPI.get(imGroupId: imGroupId)
+            if let status = info.status, status != 0 {
+                error = "该群聊已删除"
+                groupDeleted = true
+                return
+            }
+            if let name = info.name, !name.isEmpty { peerName = name }
+            let cover = info.coverImage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            peerAvatar = cover.isEmpty ? info.avatar : info.coverImage
+            groupTags = info.tags ?? []
+            groupNotice = (info.notice?.isEmpty == false) ? info.notice : nil
+            let ms = (try? await GroupAPI.members(groupId: info.id)) ?? []
+            groupMembers = ms
+            myGroupRole = ms.first { $0.userId == TokenManager.shared.userId }?.role
+        } catch {
+            if Self.isGroupNotFound(error) {
+                let result = await ImManager.shared.checkGroupExists(groupId: imGroupId)
+                if !result.exists && (result.errorCode == nil || result.errorCode == 10010) {
+                    self.error = "该群聊已删除"
+                    self.groupDeleted = true
+                }
+            }
+        }
+    }
+
+    private static func isGroupNotFound(_ error: Error) -> Bool {
+        guard let apiError = error as? APIError,
+              case let .business(code, message) = apiError else { return false }
+        return code == 404 || (code == -1 && message == "数据为空")
     }
 
     /// 同步自己的昵称/头像到 IM 名片
@@ -635,5 +692,8 @@ final class ChatViewModel: ObservableObject {
         return (obj["txt"] as? String ?? "", obj["sn"] as? String ?? "")
     }
 
-    func clearError() { error = nil }
+    func clearError() {
+        error = nil
+        groupDeleted = false
+    }
 }

@@ -7,6 +7,8 @@ struct GroupSettingsView: View {
 
     let imGroupId: String
     var onBack: (() -> Void)? = nil
+    /// 解散/退群成功后的去向（由上层如群聊信息页衔接关闭聊天）；nil 时默认关闭本页
+    var onExited: (() -> Void)? = nil
 
     @StateObject private var vm = GroupSettingsViewModel()
     @Environment(\.dismiss) private var dismiss
@@ -55,7 +57,9 @@ struct GroupSettingsView: View {
         }
         .confirmationDialog("确认解散群？", isPresented: $showDissolveConfirm, titleVisibility: .visible) {
             Button("确认解散", role: .destructive) {
-                vm.dissolve { closeAll() }
+                vm.dissolve {
+                    if let onExited { onExited() } else { closeAll() }
+                }
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -63,7 +67,9 @@ struct GroupSettingsView: View {
         }
         .confirmationDialog("确认退出群聊？", isPresented: $showQuitConfirm, titleVisibility: .visible) {
             Button("确认退出", role: .destructive) {
-                vm.quit { closeAll() }
+                vm.quit {
+                    if let onExited { onExited() } else { closeAll() }
+                }
             }
             Button("取消", role: .cancel) {}
         } message: {
@@ -225,8 +231,18 @@ struct GroupSettingsView: View {
                 actionRow(vm.group?.mutedAll == true ? "取消全员禁言" : "全员禁言", "speaker.slash") {
                     vm.toggleMuteAll()
                 }
-                actionRow(vm.group?.joinApproval == true ? "关闭加群审核" : "开启加群审核", "checkmark.shield") {
-                    vm.toggleJoinApproval()
+                // 已绑定组局的群（joinType=2 仅邀请）加入方式由组局管理，服务端已拒绝切换，UI 不再展示
+                if vm.group?.joinType != 2 {
+                    actionRow(vm.group?.joinApproval == true ? "关闭加群审核" : "开启加群审核", "checkmark.shield") {
+                        vm.toggleJoinApproval()
+                    }
+                } else {
+                    Text("该群已绑定组局，加入方式由组局管理")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Noir.textDim)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 actionRow("解散群", "trash", tint: Noir.crimsonHot, divider: false) {
                     showDissolveConfirm = true

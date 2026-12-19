@@ -11,6 +11,8 @@ struct ConversationListView: View {
     @State private var tab = 0
     @State private var showCreateGroup = false
     @State private var showSearchGroup = false
+    /// 群聊总览（我的群聊 / 群聊大厅）
+    @State private var showGroupHall = false
     /// 系统消息页入口（票 02；票 08 消息首页重写后由 4 卡「系统消息」承接）
     @State private var showNotifications = false
 
@@ -96,8 +98,31 @@ struct ConversationListView: View {
         .fullScreenCover(isPresented: $showSearchGroup, onDismiss: { Task { await vm.load() } }) {
             SearchGroupView()
         }
+        .fullScreenCover(isPresented: $showGroupHall, onDismiss: { Task { await vm.load() } }) {
+            GroupHallView()
+        }
         .fullScreenCover(isPresented: $showNotifications, onDismiss: { Task { await vm.load() } }) {
             NotificationScreen()
+        }
+        // 已解散群提示
+        .alert("群已解散", isPresented: Binding(
+            get: { vm.dissolvedGroup != nil },
+            set: { if !$0 { vm.clearDissolvedGroup() } }
+        )) {
+            Button("删除会话", role: .destructive) { vm.deleteDissolvedConversation() }
+            Button("取消", role: .cancel) { vm.clearDissolvedGroup() }
+        } message: {
+            Text("「\(vm.dissolvedGroup?.showName ?? "")」已解散，无法进入")
+        }
+        // 已删除群提示（群在 IM 侧已不存在）
+        .alert("群聊已删除", isPresented: Binding(
+            get: { vm.deletedGroup != nil },
+            set: { if !$0 { vm.clearDeletedGroup() } }
+        )) {
+            Button("删除会话", role: .destructive) { vm.deleteDeletedConversation() }
+            Button("取消", role: .cancel) { vm.clearDeletedGroup() }
+        } message: {
+            Text("该群聊已删除，无法进入")
         }
     }
 
@@ -156,6 +181,36 @@ struct ConversationListView: View {
 
     // MARK: - 会话分页
 
+    /// 群聊总览入口（我的群聊 / 群聊大厅）
+    private var groupHallEntry: some View {
+        Button { showGroupHall = true } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "rectangle.grid.2x2")
+                    .font(.system(size: 15))
+                    .foregroundStyle(Noir.gold)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("群聊总览")
+                        .font(.system(size: 13.5, weight: .semibold))
+                        .foregroundStyle(Noir.ivory)
+                    Text("我的群聊 · 群聊大厅")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.white.opacity(0.35))
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Noir.gold.opacity(0.6))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 12)
+            .background(Noir.noir2)
+            .clipShape(RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Noir.hairlineGold, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
     @ViewBuilder
     private func conversationPage(isGroup: Bool) -> some View {
         let filtered = vm.conversations.filter { $0.isGroup == isGroup }
@@ -174,11 +229,18 @@ struct ConversationListView: View {
                 Text(isGroup ? "暂无群聊，去圈子逛逛吧" : "暂无私语")
                     .font(.system(size: 13))
                     .foregroundStyle(.white.opacity(0.35))
+                if isGroup {
+                    groupHallEntry
+                        .padding(.horizontal, 24)
+                }
                 Spacer()
             }
         } else {
             ScrollView {
                 LazyVStack(spacing: 10) {
+                    if isGroup {
+                        groupHallEntry
+                    }
                     ForEach(filtered) { conv in
                         conversationRow(conv)
                     }
@@ -259,7 +321,16 @@ struct ConversationListView: View {
         .overlay(RoundedRectangle(cornerRadius: 18).stroke(
             conv.pinned ? Noir.gold.opacity(0.35) : Noir.hairlineGold, lineWidth: 1))
         .contentShape(Rectangle())
-        .onTapGesture { chatTarget = ChatTarget(peerId: conv.peerId, isGroup: conv.isGroup, title: conv.showName) }
+        .onTapGesture {
+            if conv.isGroup {
+                // 群聊进入前校验：群状态异常/后台无记录时再查 IM 是否存在
+                vm.enterConversation(conv) {
+                    chatTarget = ChatTarget(peerId: conv.peerId, isGroup: true, title: conv.showName)
+                }
+            } else {
+                chatTarget = ChatTarget(peerId: conv.peerId, isGroup: false, title: conv.showName)
+            }
+        }
         .contextMenu {
             Button(conv.pinned ? "取消置顶" : "置顶") { vm.togglePin(conv) }
             // 官方号不能删会话（不能取关，对齐安卓禁止滑动删除）
@@ -282,6 +353,8 @@ struct ConversationItem: Identifiable {
     var unreadCount: Int
     var timeText: String
     var pinned: Bool
+    /// 排序时间（毫秒）：私聊=最后消息时间；群聊=max(最后消息时间, 建群时间)
+    var sortTime: Int64 = 0
     /// 免打扰（SDK recvOpt=2 或本地覆盖）
     var isMuted: Bool = false
     /// 官方号（1001 荆棘兔 / 1002 客服 / 1003 VIP客服）
@@ -303,6 +376,9 @@ final class ConversationListViewModel: ObservableObject {
 
     @Published var conversations: [ConversationItem] = []
     @Published var isLoading = false
+    /// 点击进入时发现群已解散 / 群在 IM 侧已删除（提示后可删除会话）
+    @Published var dissolvedGroup: ConversationItem?
+    @Published var deletedGroup: ConversationItem?
 
     private var started = false
     private var observers: [NSObjectProtocol] = []
@@ -364,6 +440,8 @@ final class ConversationListViewModel: ObservableObject {
                           gid != currentVoiceRoomGroup else { return nil }
                 }
                 let lastMsg = Self.lastMessageText(conv.lastMessage)
+                let lastDate = conv.lastMessage?.timestamp
+                let lastMs = Int64((lastDate?.timeIntervalSince1970 ?? 0) * 1000)
                 let convId = conv.conversationID ?? (isGroup ? "group_\(conv.groupID ?? "")" : "c2c_\(conv.userID ?? "")")
                 let muted = conv.recvOpt.rawValue == 2 || ChatMuteStore.isMuted(convId)
                 return ConversationItem(
@@ -374,8 +452,9 @@ final class ConversationListViewModel: ObservableObject {
                     faceUrl: conv.faceUrl,
                     lastMessage: lastMsg,
                     unreadCount: Int(conv.unreadCount),
-                    timeText: Self.timeText(conv.lastMessage?.timestamp),
+                    timeText: Self.timeText(lastDate),
                     pinned: conv.isPinned,
+                    sortTime: lastMs,
                     isMuted: muted
                 )
             }
@@ -427,8 +506,52 @@ final class ConversationListViewModel: ObservableObject {
                     return item
                 }
             }
-            // 置顶在前，其余按时间倒序（SDK 已按时间排，这里只稳置顶）
-            conversations = items.sorted { ($0.pinned ? 1 : 0) > ($1.pinned ? 1 : 0) }
+            // 群会话补群名/群头像：IM 会话的 faceUrl 对群经常为空，后台 im_group 才有封面（对齐安卓 enrichGroups）
+            let groupIds = items.filter(\.isGroup).map(\.peerId)
+            if !groupIds.isEmpty || !joined.isEmpty {
+                let groups = (try? await GroupAPI.list()) ?? []
+                var map: [String: GroupInfo] = [:]
+                for g in groups {
+                    if let gid = g.imGroupId, !gid.isEmpty { map[gid] = g }
+                }
+                items = items.map { item in
+                    guard item.isGroup, let g = map[item.peerId] else { return item }
+                    var item = item
+                    if let n = g.name, !n.isEmpty { item.showName = n }
+                    let cover = g.coverImage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let face = cover.isEmpty ? g.avatar : g.coverImage
+                    if let face, !face.isEmpty { item.faceUrl = face }
+                    item.sortTime = max(item.sortTime, g.createTime ?? 0)
+                    return item
+                }
+                // 没有对应 IM 会话的已加入群补占位条目（对齐安卓：新群无消息也出现在群聊列表）
+                let existingGroupIds = Set(items.filter(\.isGroup).map(\.peerId))
+                for g in groups {
+                    guard let gid = g.imGroupId, !gid.isEmpty,
+                          joined.contains(gid), gid != currentVoiceRoomGroup,
+                          !existingGroupIds.contains(gid) else { continue }
+                    if let status = g.status, status != 0 { continue }
+                    let cover = g.coverImage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                    let face = cover.isEmpty ? g.avatar : g.coverImage
+                    items.append(ConversationItem(
+                        id: "group_\(gid)",
+                        peerId: gid,
+                        isGroup: true,
+                        showName: g.name ?? gid,
+                        faceUrl: face,
+                        lastMessage: "",
+                        unreadCount: 0,
+                        timeText: "",
+                        pinned: false,
+                        sortTime: g.createTime ?? 0
+                    ))
+                }
+            }
+            // 置顶在前，其余按最近消息/建群时间倒序
+            conversations = items.sorted { a, b in
+                if a.pinned != b.pinned { return a.pinned }
+                return a.sortTime > b.sortTime
+            }
         } catch {
             jjtShowToast(error.localizedDescription)
         }
@@ -442,6 +565,60 @@ final class ConversationListViewModel: ObservableObject {
     }
 
     func delete(_ item: ConversationItem) {
+        removeConversation(item)
+    }
+
+    /// 点击群会话进入前校验（对齐安卓 checkGroupBeforeEnter）：
+    /// 只有「服务端明确返回成功且群状态异常」才判为解散；HTTP/业务非 404 异常一律放行。
+    /// 后台没有 im_group 记录时再看 IM：IM 群已不存在才提示「群聊已删除」。
+    func enterConversation(_ conv: ConversationItem, onEnter: @escaping () -> Void) {
+        guard conv.isGroup else { onEnter(); return }
+        Task {
+            do {
+                let group = try await GroupAPI.get(imGroupId: conv.peerId)
+                if let status = group.status, status != 0 {
+                    dissolvedGroup = conv
+                } else {
+                    onEnter()
+                }
+            } catch {
+                if Self.isGroupNotFound(error) {
+                    let result = await ImManager.shared.checkGroupExists(groupId: conv.peerId)
+                    if !result.exists && (result.errorCode == nil || result.errorCode == 10010) {
+                        deletedGroup = conv
+                    } else {
+                        onEnter()
+                    }
+                } else {
+                    onEnter()
+                }
+            }
+        }
+    }
+
+    private static func isGroupNotFound(_ error: Error) -> Bool {
+        guard let apiError = error as? APIError,
+              case let .business(code, message) = apiError else { return false }
+        return code == 404 || (code == -1 && message == "数据为空")
+    }
+
+    func clearDeletedGroup() { deletedGroup = nil }
+    func clearDissolvedGroup() { dissolvedGroup = nil }
+
+    func deleteDeletedConversation() {
+        guard let conv = deletedGroup else { return }
+        deletedGroup = nil
+        removeConversation(conv)
+    }
+
+    func deleteDissolvedConversation() {
+        guard let conv = dissolvedGroup else { return }
+        dissolvedGroup = nil
+        removeConversation(conv)
+    }
+
+    private func removeConversation(_ item: ConversationItem) {
+        conversations.removeAll { $0.id == item.id }
         Task {
             try? await ImManager.shared.deleteConversation(item.id)
             await load()

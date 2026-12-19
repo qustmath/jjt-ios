@@ -154,7 +154,12 @@ final class ImManager: NSObject {
     }
 
     func markRead(conversationID: String) {
-        V2TIMManager.sharedInstance().cleanConversationUnreadMessageCount(conversationID: conversationID, cleanTimestamp: 0, cleanSequence: 0) {} fail: { (_, _: String?) in }
+        V2TIMManager.sharedInstance().cleanConversationUnreadMessageCount(conversationID: conversationID, cleanTimestamp: 0, cleanSequence: 0) {
+            // 已读清零不一定触发 onConversationChanged；本地列表/角标立即重算（对齐安卓）
+            DispatchQueue.main.async {
+                NotificationCenter.default.post(name: .jjtIMConversationLocalChanged, object: nil)
+            }
+        } fail: { (_, _: String?) in }
     }
 
     func deleteConversation(_ conversationID: String) async throws {
@@ -315,6 +320,20 @@ final class ImManager: NSObject {
                 cont.resume(returning: Set((list ?? []).compactMap { $0.groupID }))
             }, fail: { _, _ in
                 cont.resume(returning: [])
+            })
+        }
+    }
+
+    /// 检查群在腾讯 IM 是否仍存在（用于识别已删除群聊，对齐安卓 ImManager.checkGroupExists）。
+    /// onSuccess 拿不到 groupInfo → (false, nil)；onError → (false, code)，
+    /// 调用方仅在 code 为 10010（群不存在）时判为已删除。
+    func checkGroupExists(groupId: String) async -> (exists: Bool, errorCode: Int?) {
+        await withCheckedContinuation { cont in
+            V2TIMManager.sharedInstance().getGroupsInfo(groupIDList: [groupId], succ: { results in
+                let info = results?.first?.groupInfo
+                cont.resume(returning: (info != nil, nil))
+            }, fail: { code, _ in
+                cont.resume(returning: (false, Int(code)))
             })
         }
     }

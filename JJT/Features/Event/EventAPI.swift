@@ -107,21 +107,59 @@ struct GroupInfo: Decodable, Identifiable {
     let joinApproval: Bool?
     let memberCount: Int64?
     let joined: Bool?
+    // 批 2：群资料三件套 + 加入方式 + 建群时间（对齐安卓 GroupInfo）
+    let coverImage: String?
+    let description: String?
+    let tags: [String]?
+    /// 0 公开加入 / 1 审核加入 / 2 仅邀请
+    let joinType: Int?
+    /// 建群时间（毫秒时间戳；「我的群聊」排序兜底用）
+    let createTime: Int64?
+}
+
+struct GroupPageResult: Decodable {
+    let list: [GroupInfo]?
+    let total: Int64?
 }
 
 struct CreateGroupReq: Encodable {
     let name: String
     let memberUserIds: [Int64]
+    let coverImage: String?
+    let description: String?
+    let tags: [String]?
+    /// 0 公开加入 / 1 审核加入 / 2 仅邀请
+    let joinType: Int
+
+    init(name: String, memberUserIds: [Int64], coverImage: String? = nil,
+         description: String? = nil, tags: [String]? = nil, joinType: Int = 0) {
+        self.name = name
+        self.memberUserIds = memberUserIds
+        self.coverImage = coverImage
+        self.description = description
+        self.tags = tags
+        self.joinType = joinType
+    }
 }
 
 enum GroupAPI {
-    static func create(name: String) async throws -> GroupInfo {
-        try await APIClient.shared.post("app-api/im/group/create", body: CreateGroupReq(name: name, memberUserIds: []))
-    }
-
-    /// 建群（带初始成员，对齐安卓 CreateGroupReq）
-    static func create(name: String, memberUserIds: [Int64]) async throws -> GroupInfo {
-        try await APIClient.shared.post("app-api/im/group/create", body: CreateGroupReq(name: name, memberUserIds: memberUserIds))
+    /// 建群（对齐安卓 CreateGroupReq：名称 + 初始成员 + 封面/介绍/标签/加入方式）
+    static func create(
+        name: String,
+        memberUserIds: [Int64] = [],
+        coverImage: String? = nil,
+        description: String? = nil,
+        tags: [String]? = nil,
+        joinType: Int = 0
+    ) async throws -> GroupInfo {
+        try await APIClient.shared.post(
+            "app-api/im/group/create",
+            body: CreateGroupReq(
+                name: name, memberUserIds: memberUserIds,
+                coverImage: coverImage, description: description,
+                tags: tags, joinType: joinType
+            )
+        )
     }
 
     /// 返回 String（如需要审批的提示语）
@@ -149,9 +187,34 @@ enum GroupAPI {
 
     // MARK: - 群资料
 
-    static func update(id: Int64, name: String? = nil, notice: String? = nil, avatar: String? = nil) async throws -> GroupInfo {
-        struct Req: Encodable { let id: Int64; let name: String?; let notice: String?; let avatar: String? }
-        return try await APIClient.shared.put("app-api/im/group/update", body: Req(id: id, name: name, notice: notice, avatar: avatar))
+    static func update(
+        id: Int64,
+        name: String? = nil,
+        notice: String? = nil,
+        avatar: String? = nil,
+        coverImage: String? = nil,
+        description: String? = nil,
+        tags: [String]? = nil,
+        joinType: Int? = nil
+    ) async throws -> GroupInfo {
+        struct Req: Encodable {
+            let id: Int64
+            var name: String? = nil
+            var notice: String? = nil
+            var avatar: String? = nil
+            var coverImage: String? = nil
+            var description: String? = nil
+            var tags: [String]? = nil
+            var joinType: Int? = nil
+        }
+        return try await APIClient.shared.put(
+            "app-api/im/group/update",
+            body: Req(
+                id: id, name: name, notice: notice, avatar: avatar,
+                coverImage: coverImage, description: description,
+                tags: tags, joinType: joinType
+            )
+        )
     }
 
     // MARK: - 成员管理（对齐安卓 GroupApi）
@@ -218,6 +281,15 @@ enum GroupAPI {
         try await APIClient.shared.get("app-api/im/group/search", query: ["keyword": keyword])
     }
 
+    /// 群聊大厅：可发现的群（服务端已排除已加入与「仅邀请」），按成员数降序分页
+    static func hall(pageNo: Int = 1, pageSize: Int = 20, keyword: String? = nil) async throws -> GroupPageResult {
+        var query = ["pageNo": String(pageNo), "pageSize": String(pageSize)]
+        if let kw = keyword?.trimmingCharacters(in: .whitespacesAndNewlines), !kw.isEmpty {
+            query["keyword"] = kw
+        }
+        return try await APIClient.shared.get("app-api/im/group/hall", query: query)
+    }
+
     // MARK: - 加群审批
 
     static func requests(groupId: Int64) async throws -> [GroupRequest] {
@@ -250,13 +322,20 @@ struct GroupRequest: Decodable, Identifiable {
 }
 
 struct GroupMember: Decodable, Identifiable {
-    let id: Int64
-    let userId: Int64
-    let groupId: Int64
-    let role: Int?            // 1=群主 2=管理员 3=普通
-    let nickname: String?
-    let avatar: String?
-    let muteEndTime: Int64?
+    var id: Int64
+    var userId: Int64
+    var groupId: Int64
+    var role: Int?            // 1=群主 2=管理员 3=普通
+    var nickname: String?
+    var avatar: String?
+    var muteEndTime: Int64?
+    // 展示增强（成员接口不含，客户端用 /member/user/list 批量补）：
+    // 头像框 + 会员段位，群聊信息页成员网格展示用
+    var avatarFrame: String?
+    var avatarFrameScale: Double?
+    var levelName: String?
+    var levelNum: Int?
+    var levelColor: String?
 }
 
 // MARK: - 组局 API（对齐安卓 GroupEventApi）

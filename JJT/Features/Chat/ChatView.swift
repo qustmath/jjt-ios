@@ -27,6 +27,8 @@ struct ChatView: View {
     @State private var peerProfileId: Int64?
     /// 聊天信息页（单聊/群聊）
     @State private var showChatInfo = false
+    /// 从聊天信息页退出/解散群聊后，等信息页关闭再关闭聊天页
+    @State private var pendingExitAfterInfo = false
     /// 查找聊天内容点击结果后待定位的消息 IM msgId
     @State private var pendingLocateMsgId: String?
     /// 要滚动到的消息 localId（由 messageList 内 ScrollViewReader 消费）
@@ -77,11 +79,18 @@ struct ChatView: View {
             vm.initIm(peerId: peerId, isGroup: isGroup)
             prank.loadEffects()
         }
-        .alert("提示", isPresented: Binding(
+        .alert(vm.groupDeleted ? "群聊已删除" : "提示", isPresented: Binding(
             get: { vm.error != nil },
             set: { if !$0 { vm.clearError() } }
         )) {
-            Button("知道了") { vm.clearError() }
+            if vm.groupDeleted {
+                Button("返回") {
+                    vm.clearError()
+                    closeChat()
+                }
+            } else {
+                Button("知道了") { vm.clearError() }
+            }
         } message: {
             Text(vm.error ?? "")
         }
@@ -171,13 +180,23 @@ struct ChatView: View {
                 UserProfileView(userId: id)
             }
         }
-        // 聊天信息（单聊：资料/发起群聊/开关/查找/背景；群聊：信息入口 + 既有群管理衔接）
-        .fullScreenCover(isPresented: $showChatInfo, onDismiss: { locatePendingMessage() }) {
+        // 聊天信息（单聊：资料/发起群聊/开关/查找/背景；群聊：成员网格/分享/群资料/管理/开关/查找/背景/退出）
+        .fullScreenCover(isPresented: $showChatInfo, onDismiss: {
+            if pendingExitAfterInfo {
+                pendingExitAfterInfo = false
+                closeChat()
+                return
+            }
+            locatePendingMessage()
+            vm.refreshConversationFlags()
+            if isGroup { vm.refreshGroupMeta() }
+        }) {
             ChatInfoView(
                 peerId: peerId,
-                title: title ?? vm.peerName ?? (isGroup ? "群聊" : ""),
+                title: displayTitle,
                 isGroup: isGroup,
-                onLocateMessage: { msgId in pendingLocateMsgId = msgId }
+                onLocateMessage: { msgId in pendingLocateMsgId = msgId },
+                onQuitGroup: { pendingExitAfterInfo = true }
             )
         }
         .onChange(of: photoItem) { _, item in sendPickedImage(item) }
@@ -199,6 +218,24 @@ struct ChatView: View {
 
     /// 官方号（1001 荆棘兔/1002 客服/1003 VIP客服）只能聊天：无个人中心入口、不能加好友、不能送礼
     private var isOfficialPeer: Bool { !isGroup && jjtIsOfficialUserId(Int64(peerId)) }
+
+    private var displayTitle: String {
+        if !isGroup {
+            switch peerId {
+            case "1001": return "荆棘兔"
+            case "1002": return "客服"
+            case "1003": return "VIP客服"
+            default: break
+            }
+        }
+        if let n = vm.peerName?.trimmingCharacters(in: .whitespacesAndNewlines), !n.isEmpty { return n }
+        if let t = title?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty { return t }
+        return isGroup ? "群聊" : peerId
+    }
+
+    private func closeChat() {
+        if let onBack { onBack() } else { dismiss() }
+    }
 
     /// 查找聊天内容选中结果返回后：必要时补拉更早历史，滚动定位并短暂高亮
     private func locatePendingMessage() {
@@ -223,7 +260,7 @@ struct ChatView: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Button {
-                    if let onBack { onBack() } else { dismiss() }
+                    closeChat()
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .medium))
@@ -233,7 +270,10 @@ struct ChatView: View {
                         .clipShape(Circle())
                         .overlay(Circle().stroke(Noir.hairlineGold, lineWidth: 1))
                 }
-                if !isGroup {
+                .buttonStyle(.plain)
+                if isGroup {
+                    groupHeaderAvatar
+                } else {
                     AppAvatar(url: vm.peerAvatar, size: 34,
                               frameURL: vm.peerAvatarFrame,
                               frameScale: vm.peerAvatarFrameScale)
@@ -242,17 +282,55 @@ struct ChatView: View {
                         .onTapGesture { if !isOfficialPeer { peerProfileId = Int64(peerId) } }
                 }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title ?? vm.peerName ?? (isGroup ? "群聊" : "私聊"))
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Noir.ivory)
-                        .lineLimit(1)
-                    if let ln = vm.peerLevelName {
+                    HStack(spacing: 5) {
+                        Text(displayTitle)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(Noir.ivory)
+                            .lineLimit(1)
+                        if vm.isPinned {
+                            Text("置顶")
+                                .font(.system(size: 9))
+                                .foregroundStyle(Noir.gold)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(Noir.gold.opacity(0.12))
+                                .clipShape(Capsule())
+                                .fixedSize()
+                        }
+                    }
+                    if isGroup {
+                        if !vm.groupTags.isEmpty {
+                            // 群标签：与群聊总览同源，最多展示 3 个，超出用 +N
+                            HStack(spacing: 4) {
+                                ForEach(Array(vm.groupTags.prefix(3).enumerated()), id: \.offset) { _, tag in
+                                    Text("#\(tag)")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(Noir.gold.opacity(0.85))
+                                        .lineLimit(1)
+                                        .padding(.horizontal, 6)
+                                        .padding(.vertical, 1)
+                                        .background(Noir.gold.opacity(0.10))
+                                        .clipShape(Capsule())
+                                        .overlay(Capsule().stroke(Noir.gold.opacity(0.25), lineWidth: 1))
+                                }
+                                if vm.groupTags.count > 3 {
+                                    Text("+\(vm.groupTags.count - 3)")
+                                        .font(.system(size: 9))
+                                        .foregroundStyle(.white.opacity(0.4))
+                                }
+                            }
+                        } else {
+                            Text("暗夜群聊")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Noir.crimsonHot)
+                        }
+                    } else if let ln = vm.peerLevelName {
                         Text("\(ln) · Lv.\(vm.peerLevelNum ?? 1)")
                             .font(.system(size: 9))
                             .foregroundStyle(Noir.gold)
                     }
                 }
-                Spacer()
+                .frame(maxWidth: .infinity, alignment: .leading)
                 // 聊天信息入口（单聊/群聊均为横排省略号，对齐安卓 ChatHeader MoreHoriz）
                 Button { showChatInfo = true } label: {
                     Image(systemName: "ellipsis")
@@ -274,6 +352,23 @@ struct ChatView: View {
             .padding(.bottom, 12)
             Rectangle().fill(Noir.goldLine).frame(height: 1)
         }
+    }
+
+    /// 群聊头部群头像（封面优先、其次群头像；无图落「群」字占位，对齐安卓 ChatHeader）
+    private var groupHeaderAvatar: some View {
+        ZStack {
+            if let avatar = vm.peerAvatar?.trimmingCharacters(in: .whitespacesAndNewlines), !avatar.isEmpty {
+                AppAvatar(url: avatar, size: 36)
+            } else {
+                Circle().fill(Noir.wine)
+                Text("群")
+                    .font(.system(size: 14, weight: .bold, design: .serif))
+                    .foregroundStyle(Noir.gold)
+            }
+        }
+        .frame(width: 36, height: 36)
+        .padding(2)
+        .overlay(Circle().stroke(Noir.gold.opacity(0.6), lineWidth: 1.5))
     }
 
     // MARK: - 群公告横幅（有公告时展示，点击看全文；对齐安卓 ChatScreen 公告横幅）
