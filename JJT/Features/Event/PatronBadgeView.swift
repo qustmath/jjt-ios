@@ -58,18 +58,32 @@ struct PatronBadgeView: View {
     private var crest: some View {
         ZStack {
             if reduceMotion {
-                crestBacklight(phase: 0.6)
+                crestBody(phase: 0.6)
             } else {
                 TimelineView(.periodic(from: .now, by: 1.0 / 30.0)) { timeline in
                     let phase = timeline.date.timeIntervalSinceReferenceDate
                         .truncatingRemainder(dividingBy: 3) / 3
-                    crestBacklight(phase: phase)
+                    crestBody(phase: phase)
                 }
             }
+        }
+        .frame(width: stageSize, height: stageSize)
+    }
+
+    private func crestBody(phase: Double) -> some View {
+        ZStack {
+            crestBacklight(phase: phase)
             Image("patron_crown_shield")
                 .resizable()
                 .scaledToFit()
                 .frame(width: stageSize, height: stageSize)
+            if !reduceMotion {
+                Canvas { context, size in
+                    context.drawPatronSweepAndSparks(size: size, phase: phase, compact: compact)
+                }
+                .frame(width: stageSize, height: stageSize)
+                .allowsHitTesting(false)
+            }
         }
         .frame(width: stageSize, height: stageSize)
     }
@@ -101,27 +115,26 @@ struct PatronBadgeView: View {
                 )
                 .frame(width: minDim * 0.72 * glowScale, height: minDim * 0.72 * glowScale)
                 .opacity(glowAlpha)
-            if !reduceMotion {
-                Canvas { context, size in
-                    let center = CGPoint(x: size.width / 2, y: size.height / 2)
-                    let minSide = min(size.width, size.height)
-                    let inner = minSide * 0.30
-                    let outer = minSide * 0.52
-                    let stroke = max(minSide * 0.013, 1)
-                    let opacity: Double = compact ? 0.22 : 0.32
-                    let color = Color(red: 0xFF/255, green: 0xE7/255, blue: 0xA4/255).opacity(0.32 * opacity)
-                    var path = Path()
-                    for i in 0..<20 {
-                        let rad = Double(i) * 18.0 * .pi / 180.0 + phase * 2 * .pi
-                        let dx = CGFloat(cos(rad))
-                        let dy = CGFloat(sin(rad))
-                        path.move(to: CGPoint(x: center.x + dx * inner, y: center.y + dy * inner))
-                        path.addLine(to: CGPoint(x: center.x + dx * outer, y: center.y + dy * outer))
-                    }
-                    context.stroke(path, with: .color(color), lineWidth: stroke)
+            Canvas { context, size in
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+                let minSide = min(size.width, size.height)
+                let inner = minSide * 0.30
+                let outer = minSide * 0.52
+                let stroke = max(minSide * 0.013, 1)
+                let opacity: Double = compact ? 0.22 : 0.32
+                let color = Color(red: 0xFF/255, green: 0xE7/255, blue: 0xA4/255).opacity(0.32 * opacity)
+                let rayPhase: Double = reduceMotion ? 0 : phase
+                var path = Path()
+                for i in 0..<20 {
+                    let rad = Double(i) * 18.0 * .pi / 180.0 + rayPhase * 2 * .pi
+                    let dx = CGFloat(cos(rad))
+                    let dy = CGFloat(sin(rad))
+                    path.move(to: CGPoint(x: center.x + dx * inner, y: center.y + dy * inner))
+                    path.addLine(to: CGPoint(x: center.x + dx * outer, y: center.y + dy * outer))
                 }
-                .frame(width: stageSize, height: stageSize)
+                context.stroke(path, with: .color(color), lineWidth: stroke)
             }
+            .frame(width: stageSize, height: stageSize)
         }
     }
 
@@ -149,6 +162,13 @@ struct PatronBadgeView: View {
                 RoundedRectangle(cornerRadius: 3, style: .continuous)
                     .stroke(Color(red: 0xFF/255, green: 0xDE/255, blue: 0x8E/255).opacity(0x9E/255), lineWidth: 1)
             )
+            .overlay(alignment: .top) {
+                RoundedRectangle(cornerRadius: 1, style: .continuous)
+                    .fill(Color(red: 1, green: 0xF0/255, blue: 0xB8/255).opacity(0x29/255))
+                    .frame(height: 1)
+                    .padding(.horizontal, 1)
+                    .padding(.top, 0.5)
+            }
     }
 }
 
@@ -251,5 +271,133 @@ private extension GraphicsContext {
             with: .linearGradient(gradient, startPoint: start, endPoint: end),
             lineWidth: 2
         )
+    }
+
+    /// 盾牌轮廓内 19° 斜向扫光 + 三枚四角星错相闪烁（对齐安卓 `drawPatronSweep` / `drawPatronSparks`）
+    mutating func drawPatronSweepAndSparks(size: CGSize, phase: Double, compact: Bool) {
+        let sweepAlpha: Double
+        if phase < 0.18 {
+            sweepAlpha = 0
+        } else if phase < 0.28 {
+            sweepAlpha = 0.9 * ((phase - 0.18) / 0.10)
+        } else if phase < 0.62 {
+            sweepAlpha = 0.9 - 0.2 * ((phase - 0.28) / 0.34)
+        } else if phase < 0.72 {
+            sweepAlpha = 0.7 * (1 - (phase - 0.62) / 0.10)
+        } else {
+            sweepAlpha = 0
+        }
+        if sweepAlpha > 0 {
+            let left = size.width * 0.12
+            let top = size.height * 0.10
+            let w = size.width * 0.76
+            let h = size.height * 0.80
+            var shield = Path()
+            shield.move(to: CGPoint(x: left + w * 0.50, y: top))
+            shield.addLine(to: CGPoint(x: left + w * 0.91, y: top + h * 0.21))
+            shield.addLine(to: CGPoint(x: left + w * 0.87, y: top + h * 0.61))
+            shield.addLine(to: CGPoint(x: left + w * 0.76, y: top + h * 0.79))
+            shield.addLine(to: CGPoint(x: left + w * 0.50, y: top + h))
+            shield.addLine(to: CGPoint(x: left + w * 0.24, y: top + h * 0.79))
+            shield.addLine(to: CGPoint(x: left + w * 0.13, y: top + h * 0.61))
+            shield.addLine(to: CGPoint(x: left + w * 0.09, y: top + h * 0.21))
+            shield.closeSubpath()
+
+            let moveT = min(max((phase - 0.18) / 0.44, 0), 1)
+            let leftFrac = -0.65 + 1.95 * moveT
+            let bandLeft = left + w * CGFloat(leftFrac)
+            let bandWidth = w * 0.36
+            let bandTop = top - h * 0.35
+            let bandHeight = h * 1.75
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let bandRect = CGRect(x: bandLeft, y: bandTop, width: bandWidth, height: bandHeight)
+            let sweepGradient = Gradient(stops: [
+                .init(color: .clear, location: 0.00),
+                .init(color: Color(red: 1, green: 0xFA/255, blue: 0xDA/255).opacity(0.08), location: 0.18),
+                .init(color: Color(red: 1, green: 0xFA/255, blue: 0xDA/255).opacity(0.82), location: 0.50),
+                .init(color: Color(red: 1, green: 0xE0/255, blue: 0x96/255).opacity(0.08), location: 0.82),
+                .init(color: .clear, location: 1.00)
+            ])
+
+            drawLayer { clipped in
+                clipped.clip(to: shield)
+                clipped.drawLayer { band in
+                    band.opacity = sweepAlpha
+                    band.translateBy(x: center.x, y: center.y)
+                    band.rotate(by: .degrees(19))
+                    band.translateBy(x: -center.x, y: -center.y)
+                    band.fill(
+                        Path(bandRect),
+                        with: .linearGradient(
+                            sweepGradient,
+                            startPoint: CGPoint(x: bandLeft, y: 0),
+                            endPoint: CGPoint(x: bandLeft + bandWidth, y: 0)
+                        )
+                    )
+                }
+            }
+        }
+
+        let sparks: [(fx: CGFloat, fy: CGFloat, sparkSize: CGFloat, delay: Double)] = [
+            (0.16, 0.25, compact ? 4 : 7, 0),
+            (0.85, 0.43, compact ? 4 : 5, 1.0 / 3.0),
+            (0.27, 0.84, compact ? 4 : 4, 2.0 / 3.0)
+        ]
+        for spark in sparks {
+            let local = ((phase - spark.delay).truncatingRemainder(dividingBy: 1) + 1).truncatingRemainder(dividingBy: 1)
+            let alpha: Double
+            let scale: Double
+            let rotation: Double
+            if local < 0.18 {
+                alpha = 0; scale = 0.35; rotation = 0
+            } else if local < 0.36 {
+                let k = (local - 0.18) / 0.18
+                alpha = k; scale = 0.35 + 0.65 * k; rotation = 45 * k
+            } else if local < 0.54 {
+                let k = (local - 0.36) / 0.18
+                alpha = 1 - k; scale = 1 - 0.55 * k; rotation = 45 + 45 * k
+            } else {
+                alpha = 0; scale = 0.45; rotation = 90
+            }
+            if alpha <= 0 { continue }
+            let center = CGPoint(x: size.width * spark.fx, y: size.height * spark.fy)
+            let half = spark.sparkSize / 2
+            let scaleFactor = CGFloat(scale)
+            let glowRadius = half * 2.4 * scaleFactor
+            drawLayer { layer in
+                layer.opacity = alpha
+                layer.fill(
+                    Path(ellipseIn: CGRect(
+                        x: center.x - glowRadius,
+                        y: center.y - glowRadius,
+                        width: glowRadius * 2,
+                        height: glowRadius * 2
+                    )),
+                    with: .radialGradient(
+                        Gradient(colors: [
+                            Color(red: 1, green: 0xD5/255, blue: 0x78/255).opacity(0.45),
+                            Color.clear
+                        ]),
+                        center: center,
+                        startRadius: 0,
+                        endRadius: glowRadius
+                    )
+                )
+                layer.translateBy(x: center.x, y: center.y)
+                layer.rotate(by: .degrees(rotation))
+                layer.scaleBy(x: scaleFactor, y: scaleFactor)
+                var star = Path()
+                star.move(to: CGPoint(x: 0, y: -half))
+                star.addLine(to: CGPoint(x: half * 0.18, y: -half * 0.18))
+                star.addLine(to: CGPoint(x: half, y: 0))
+                star.addLine(to: CGPoint(x: half * 0.18, y: half * 0.18))
+                star.addLine(to: CGPoint(x: 0, y: half))
+                star.addLine(to: CGPoint(x: -half * 0.18, y: half * 0.18))
+                star.addLine(to: CGPoint(x: -half, y: 0))
+                star.addLine(to: CGPoint(x: -half * 0.18, y: -half * 0.18))
+                star.closeSubpath()
+                layer.fill(star, with: .color(Color(red: 1, green: 0xF6/255, blue: 0xC8/255)))
+            }
+        }
     }
 }

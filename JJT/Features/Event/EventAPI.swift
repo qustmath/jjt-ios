@@ -55,7 +55,34 @@ struct GroupEventDetailInfo: Decodable {
     let canTopup: Bool?
     let canForfeit: Bool?
     let myJoinStatus: Int?
+    let pendingApprovals: [JoinRecordItem]?
+    let deposits: [V2DepositItem]?
+    let refundRecords: [V2RefundItem]?
     let vouchers: [GroupEventVoucherInfo]?
+}
+
+/// 履约保证金记录（对齐安卓 `V2DepositItem` / 后端 `AppGroupEventDetailRespVO.DepositItem`）
+struct V2DepositItem: Decodable {
+    let userId: Int64?
+    let amount: Int?
+    /// 0处理中 1冻结中 2已退还 3已扣留 4结算中 5失败
+    let status: Int?
+    let forfeitFlag: Int?
+    let forfeitReason: String?
+}
+
+/// 付款/退款记录（对齐安卓 `V2RefundItem` / 后端 `AppGroupEventDetailRespVO.RefundItem`）
+struct V2RefundItem: Decodable {
+    let userId: Int64?
+    /// 1本人份额 2发起人补差 3发起人全额
+    let type: Int?
+    let amount: Int?
+    /// 0支付中 1已生效 3退款中 4已退款 5失败
+    let status: Int?
+    /// 付款人昵称（服务端批量补齐，可能为 null）
+    let nickname: String?
+    /// 付款人头像（服务端批量补齐，可能为 null）
+    let avatar: String?
 }
 
 struct JoinRecordItem: Decodable, Identifiable {
@@ -177,6 +204,30 @@ struct GroupEventV2ResubmitAuditReq: Encodable {
     let coverImage: String?
     let description: String?
     let images: [String]?
+}
+
+struct GroupEventV2JoinReq: Encodable {
+    let id: Int64
+    let payPassword: String?
+}
+
+struct GroupEventV2TopupReq: Encodable {
+    let id: Int64
+    let payPassword: String?
+}
+
+struct GroupEventV2ForfeitReq: Encodable {
+    let id: Int64
+    let userIds: [Int64]
+    let reason: String?
+}
+
+struct V2JoinResp: Decodable {
+    let pendingApproval: Bool?
+}
+
+struct V2VerifyCodeResp: Decodable {
+    let code: String?
 }
 
 // MARK: - 群组（组局沟通群用，完整群功能在密语阶段补齐）
@@ -492,6 +543,45 @@ enum GroupEventAPI {
     /// 拒审后重新提交审核（仅名称/封面/介绍/图集，不重复扣款）
     static func v2ResubmitAudit(_ req: GroupEventV2ResubmitAuditReq) async throws -> Bool {
         try await APIClient.shared.post("app-api/social/group-event/v2/resubmit-audit", body: req)
+    }
+
+    /// 组局 V2 报名（验密：AA 预交份额 / 金主局冻结保证金；开启审批时返回 pendingApproval）
+    static func v2Join(id: Int64, payPassword: String?) async throws -> V2JoinResp {
+        try await APIClient.shared.post(
+            "app-api/social/group-event/v2/join",
+            body: GroupEventV2JoinReq(id: id, payPassword: payPassword)
+        )
+    }
+
+    /// 组局 V2 AA 发起人补差（服务端算金额，验密；失败后同 seq 重试）
+    static func v2Topup(id: Int64, payPassword: String?) async throws -> Bool {
+        try await APIClient.shared.post(
+            "app-api/social/group-event/v2/topup",
+            body: GroupEventV2TopupReq(id: id, payPassword: payPassword)
+        )
+    }
+
+    /// 组局 V2 退出（截止前；待审批视为拒绝）
+    static func v2Quit(id: Int64) async throws -> Bool {
+        try await APIClient.shared.post("app-api/social/group-event/v2/quit", query: ["id": String(id)])
+    }
+
+    /// 组局 V2 取消（发起人，任意未核销阶段；逐笔退款/解冻/解锁）
+    static func v2Cancel(id: Int64) async throws -> Bool {
+        try await APIClient.shared.post("app-api/social/group-event/v2/cancel", query: ["id": String(id)])
+    }
+
+    /// 组局 V2 覆盖式爽约名单（空列表 = 撤销全部标记）
+    static func v2Forfeit(id: Int64, userIds: [Int64], reason: String? = nil) async throws -> Bool {
+        try await APIClient.shared.post(
+            "app-api/social/group-event/v2/forfeit",
+            body: GroupEventV2ForfeitReq(id: id, userIds: userIds, reason: reason)
+        )
+    }
+
+    /// 组局 V2 取核销码（仅发起人；失败不泄露订单信息）
+    static func v2VerifyCode(id: Int64) async throws -> V2VerifyCodeResp {
+        try await APIClient.shared.get("app-api/social/group-event/v2/verify-code", query: ["id": String(id)])
     }
 
     static func detail(id: Int64) async throws -> GroupEventDetailInfo {

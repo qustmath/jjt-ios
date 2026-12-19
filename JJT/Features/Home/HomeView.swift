@@ -125,12 +125,14 @@ struct HomeView: View {
         .fullScreenCover(isPresented: Binding(
             get: { detailEventId != nil },
             set: { if !$0 { detailEventId = nil } }
-        ), onDismiss: { vm.load() }) {
+        ), onDismiss: { vm.load(force: true) }) {
             if let id = detailEventId {
                 GroupEventDetailView(eventId: id)
             }
         }
-        .fullScreenCover(isPresented: $showEventList) {
+        .fullScreenCover(isPresented: $showEventList, onDismiss: {
+            vm.load(force: true)
+        }) {
             GroupEventListView(mode: "all")
         }
         .fullScreenCover(isPresented: $showGiftCenter) {

@@ -27,6 +27,7 @@ struct MainTabView: View {
     /// 运营弹窗/banner 的跳转目标（对齐安卓 handleDeepLink 子集）
     enum DeepLinkTarget: Identifiable {
         case wheel, activity(Int64), post(Int64), friend(Int64), group(String), pageant, article(Int64)
+        case groupEvent(Int64)
         var id: String {
             switch self {
             case .wheel: return "wheel"
@@ -36,6 +37,7 @@ struct MainTabView: View {
             case .group(let gid): return "group_\(gid)"
             case .pageant: return "pageant"
             case .article(let aid): return "article_\(aid)"
+            case .groupEvent(let eid): return "group_event_\(eid)"
             }
         }
     }
@@ -96,6 +98,12 @@ struct MainTabView: View {
                 deepLink = .pageant
             case "article":
                 if let aid = (obj["articleId"] as? NSNumber)?.int64Value { deepLink = .article(aid) }
+            case "group_event":
+                if let eid = (obj["id"] as? NSNumber)?.int64Value, eid > 0 {
+                    deepLink = .groupEvent(eid)
+                } else {
+                    showToast("组局链接无效")
+                }
             default:
                 showToast("敬请期待")
             }
@@ -109,6 +117,7 @@ struct MainTabView: View {
             case .group(let gid): ChatView(peerId: gid, isGroup: true, title: nil)
             case .pageant: PageantHomeView()
             case .article(let aid): ArticleView(articleId: aid)
+            case .groupEvent(let eid): GroupEventDetailView(eventId: eid)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .jjtSwitchTab)) { note in

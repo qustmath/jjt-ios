@@ -99,6 +99,22 @@ struct ScanView: View {
     /// 识别结果 → QR 协议（对齐安卓 QrCodeData t=friend/group/post/article/task/url/topic/activity + pageant）→ 深链
     private func handleScan(_ raw: String) {
         guard lastResult == nil else { return } // 只处理首个结果
+        // 兼容邀请链接文本二维码：jjt://social/group-event/{id}（对齐安卓 JjtDeepLinkResolver）
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let url = URL(string: trimmed),
+           url.scheme?.lowercased() == "jjt",
+           url.host?.lowercased() == "social" {
+            let segments = url.path.split(separator: "/").map(String.init)
+            if segments.first == "group-event",
+               segments.count >= 2,
+               let eventId = Int64(segments[1]),
+               eventId > 0 {
+                dismiss()
+                let payload: [String: Any] = ["t": "group_event", "id": NSNumber(value: eventId)]
+                NotificationCenter.default.post(name: .jjtDeepLink, object: payload)
+                return
+            }
+        }
         // 非 JSON 内容：按文本提示（对齐安卓 toast 未识别）
         guard let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -119,6 +135,14 @@ struct ScanView: View {
         case "friend", "post", "group", "activity", "article":
             dismiss()
             NotificationCenter.default.post(name: .jjtDeepLink, object: obj)
+        case "group_event":
+            if let eid = (obj["id"] as? NSNumber)?.int64Value, eid > 0 {
+                dismiss()
+                let payload: [String: Any] = ["t": "group_event", "id": NSNumber(value: eid)]
+                NotificationCenter.default.post(name: .jjtDeepLink, object: payload)
+            } else {
+                lastResult = "组局链接无效"
+            }
         case "pageant":
             dismiss()
             NotificationCenter.default.post(name: .jjtDeepLink, object: ["t": "pageant"])

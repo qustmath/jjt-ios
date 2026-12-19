@@ -8,7 +8,7 @@ import SwiftUI
 /// `mode`: `"all"` = 默认进入大厅；`"my"` = 我的组局（初始进入历史标签）。
 /// 票 11/12/13 接入点：`onEventClick` / `onJoinClick` / `onGroupChatClick` / `onResubmitClick` /
 /// `onEditDraftClick` / `onPayClick` / `onCreateClick` / `onNeedPaySettings`。未注入时走 `ListRoute` 默认映射
-/// （发起/草稿/重审已接 `CreateGroupEventV2View`；详情暂用现有 `GroupEventDetailView` 兜底，票 12 接管）。
+/// （发起/草稿/重审已接 `CreateGroupEventV2View`；详情由 V2 重写后的 `GroupEventDetailView` 承载，票 13 可注入审批/核销回调）。
 struct GroupEventListView: View {
 
     var mode: String = "all"
@@ -566,7 +566,12 @@ struct GroupEventListView: View {
     private func destinationView(_ dest: ListRoute) -> some View {
         switch dest {
         case .detail(let id):
-            GroupEventDetailView(eventId: id)
+            GroupEventDetailView(
+                eventId: id,
+                onGroupChatClick: onGroupChatClick,
+                onResubmitClick: onResubmitClick,
+                onNeedPaySettings: onNeedPaySettings
+            )
         case .resubmitAudit(let id):
             CreateGroupEventV2View(
                 resubmitId: id,
