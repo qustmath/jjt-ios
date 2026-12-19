@@ -10,6 +10,7 @@ enum NotificationDestination {
     case groupEvent(eventId: Int64)
     case newGroupEvent
     case editGroupEventDraft(eventId: Int64)
+    case resubmitGroupEvent(eventId: Int64)
     case orderDetail(orderId: Int64)
     case orderList
     case couponCenter
@@ -51,6 +52,9 @@ enum NotificationRouter {
             case "post":
                 return .editPost(postId: id)
             case "group_event":
+                // 对齐 Android：audit_reject（单数）仅由 legacy 审核后台发送，旧局已被置为草稿(-1)，
+                // 直接进草稿编辑页；V2 拒审通知类型为 audit_rejected，经 bizType 进详情页后
+                // 再由详情页「去重审」进入 CreateGroupEventV2View(resubmitId:)。
                 return .editGroupEventDraft(eventId: id)
             default:
                 break
@@ -325,7 +329,12 @@ enum NotificationRouter {
             if let edit = query["editPostId"], let id = Int64(edit) { return .editPost(postId: id) }
             return .newPost
         case "create-group-event":
-            if let draft = query["draftId"], let id = Int64(draft) { return .editGroupEventDraft(eventId: id) }
+            if let resubmit = query["resubmitId"], let id = Int64(resubmit), id > 0 {
+                return .resubmitGroupEvent(eventId: id)
+            }
+            if let draft = query["draftId"], let id = Int64(draft), id > 0 {
+                return .editGroupEventDraft(eventId: id)
+            }
             return .newGroupEvent
         case "friend-applies":
             return .friendApplies
@@ -384,6 +393,8 @@ struct NotificationDestinationView: View {
                 CreateGroupEventV2View()
             case .editGroupEventDraft(let eventId):
                 CreateGroupEventV2View(draftId: eventId)
+            case .resubmitGroupEvent(let eventId):
+                CreateGroupEventV2View(resubmitId: eventId)
             case .orderDetail(let orderId):
                 OrderDetailView(orderId: orderId)
             case .orderList:

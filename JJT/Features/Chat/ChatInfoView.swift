@@ -1045,6 +1045,7 @@ final class ChatInfoViewModel: ObservableObject {
         }
         formError = nil
         saving = true
+        let boundInviteOnly = joinType == 2
         Task {
             defer { saving = false }
             do {
@@ -1056,6 +1057,9 @@ final class ChatInfoViewModel: ObservableObject {
                     joinType: joinType
                 )
                 applyGroup(updated)
+                // 已绑定组局的群（joinType=2）后端强制锁定仅邀请，响应可能回显请求值；
+                // 以服务端锁定语义为准保持仅邀请，避免下次进入前误显示公开/审核
+                if boundInviteOnly { joinType = 2 }
                 onSaved()
             } catch {
                 formError = error.localizedDescription

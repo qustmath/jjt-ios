@@ -222,6 +222,13 @@ struct GroupEventV2ForfeitReq: Encodable {
     let reason: String?
 }
 
+/// 金主局报名审批（通过 / 拒绝共用 `id + targetUserId + reason?`，对齐后端 `AppGroupEventV2ApprovalReqVO`）
+struct GroupEventV2ApprovalReq: Encodable {
+    let id: Int64
+    let targetUserId: Int64
+    let reason: String?
+}
+
 struct V2JoinResp: Decodable {
     let pendingApproval: Bool?
 }
@@ -254,6 +261,8 @@ struct GroupInfo: Decodable, Identifiable {
     let joinType: Int?
     /// 建群时间（毫秒时间戳；「我的群聊」排序兜底用）
     let createTime: Int64?
+    /// 群生命周期：0 正常 / 1 组局闭群（技术方案 §10.1；非成员 /get 只回极简字段，可选安全降级）
+    let lifecycleStatus: Int?
 }
 
 struct GroupPageResult: Decodable {
@@ -561,6 +570,22 @@ enum GroupEventAPI {
         )
     }
 
+    /// 组局 V2 审批通过（金主局报名审批；仅发起人）
+    static func v2Approve(id: Int64, targetUserId: Int64, reason: String? = nil) async throws -> Bool {
+        try await APIClient.shared.post(
+            "app-api/social/group-event/v2/approve",
+            body: GroupEventV2ApprovalReq(id: id, targetUserId: targetUserId, reason: reason)
+        )
+    }
+
+    /// 组局 V2 拒绝报名（解冻该报名人保证金；reason 最多 120 字，仅发起人）
+    static func v2Reject(id: Int64, targetUserId: Int64, reason: String? = nil) async throws -> Bool {
+        try await APIClient.shared.post(
+            "app-api/social/group-event/v2/reject",
+            body: GroupEventV2ApprovalReq(id: id, targetUserId: targetUserId, reason: reason)
+        )
+    }
+
     /// 组局 V2 退出（截止前；待审批视为拒绝）
     static func v2Quit(id: Int64) async throws -> Bool {
         try await APIClient.shared.post("app-api/social/group-event/v2/quit", query: ["id": String(id)])
@@ -616,6 +641,7 @@ enum GroupEventAPI {
         try await APIClient.shared.post("app-api/social/group-event/finish", query: ["id": String(id)])
     }
 
+    /// legacy 兼容保留：V2 客户端已移除手动绑定沟通群入口（对齐 Android GroupEventApi 仍保留方法但无 UI 调用）
     static func bindGroup(eventId: Int64, imGroupId: Int64) async throws -> Bool {
         try await APIClient.shared.post("app-api/social/group-event/bind-group", body: BindGroupReq(eventId: eventId, imGroupId: imGroupId))
     }

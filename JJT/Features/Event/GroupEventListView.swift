@@ -22,9 +22,9 @@ struct GroupEventListView: View {
     var onJoinClick: ((GroupEventInfo) -> Void)? = nil
     /// 进入小群 / 历史消息（chat/group）
     var onGroupChatClick: ((_ imGroupId: String, _ title: String) -> Void)? = nil
-    /// 「去重审」（票 11/13 重审页接入点；未注入时落到现有详情页）
+    /// 「去重审」（票 11/13 重审页接入点；未注入时走默认映射 CreateGroupEventV2View(resubmitId:)）
     var onResubmitClick: ((Int64) -> Void)? = nil
-    /// 「继续编辑」草稿（票 11/13 V2 创建页接入点；未注入时落到现有详情页）
+    /// 「继续编辑」草稿（票 11/13 V2 创建页接入点；未注入时走默认映射 CreateGroupEventV2View(draftId:)）
     var onEditDraftClick: ((Int64) -> Void)? = nil
     /// 「去支付」（票 12 支付链路接入点；未注入时按安卓列表实现：付款确认 + 密码守卫 + /v2/retry-pay）
     var onPayClick: ((GroupEventInfo) -> Void)? = nil

@@ -7,7 +7,7 @@ import UIKit
 ///   → 组局介绍 → 图集 → 底部横向动作栏。
 /// legacy 旧局（`mode == nil`）共用本页只读兼容展示，动作走旧 join/quit/cancel 接口。
 ///
-/// 票 13 接入点（均可注入回调；未注入时给最小可用兜底，不留死链）：
+/// 票 13 接入点（均可注入回调；未注入时默认打开真实核销 / 审批 / 重审页，不留占位兜底）：
 /// `onVerifyClick`（核销页）、`onApprovalsClick`（审批页）、`onResubmitClick`（重审页）、
 /// `onNeedPaySettings`（支付密码设置）、`onUserClick`、`onGroupChatClick`。
 struct GroupEventDetailView: View {
@@ -18,9 +18,9 @@ struct GroupEventDetailView: View {
     var onUserClick: ((Int64) -> Void)? = nil
     /// 进群 / 查看历史消息（未注入时默认打开 ChatView）
     var onGroupChatClick: ((_ imGroupId: String, _ title: String) -> Void)? = nil
-    /// 「核销码」入口（票 13 核销页接入点；未注入时打开最小只读核销码兜底）
+    /// 「核销码」入口（票 13 核销页接入点；未注入时打开真实核销页 GroupEventVerifyView）
     var onVerifyClick: ((Int64) -> Void)? = nil
-    /// 「审批报名」入口（票 13 审批页接入点；未注入时打开最小只读待审批兜底）
+    /// 「审批报名」入口（票 13 审批页接入点；未注入时打开真实审批页 GroupEventApprovalsView）
     var onApprovalsClick: ((Int64) -> Void)? = nil
     /// 「去重审」入口（票 13 重审页接入点；未注入时复用 CreateGroupEventV2View(resubmitId:)）
     var onResubmitClick: ((Int64) -> Void)? = nil
@@ -35,9 +35,9 @@ struct GroupEventDetailView: View {
     @State private var peerProfileId: Int64?
     @State private var groupChatTarget: GroupChatTarget?
     @State private var showPaySettings = false
-    @State private var showVerifyFallback = false
-    @State private var showApprovalsFallback = false
-    @State private var showResubmitFallback = false
+    @State private var showVerifyPage = false
+    @State private var showApprovalsPage = false
+    @State private var showResubmitPage = false
 
     private enum DetailPayAction: String, Identifiable {
         case topup
@@ -160,7 +160,7 @@ struct GroupEventDetailView: View {
         .fullScreenCover(item: $groupChatTarget) { target in
             ChatView(peerId: target.imGroupId, isGroup: true, title: target.title)
         }
-        .fullScreenCover(isPresented: $showResubmitFallback, onDismiss: {
+        .fullScreenCover(isPresented: $showResubmitPage, onDismiss: {
             vm.reload()
         }) {
             CreateGroupEventV2View(
@@ -168,15 +168,15 @@ struct GroupEventDetailView: View {
                 onNeedPaySettings: onNeedPaySettings
             )
         }
-        .sheet(isPresented: $showVerifyFallback, onDismiss: {
+        .fullScreenCover(isPresented: $showVerifyPage, onDismiss: {
             vm.reload()
         }) {
-            VerifyCodeFallbackSheet(eventId: eventId)
+            GroupEventVerifyView(eventId: eventId)
         }
-        .sheet(isPresented: $showApprovalsFallback, onDismiss: {
+        .fullScreenCover(isPresented: $showApprovalsPage, onDismiss: {
             vm.reload()
         }) {
-            ApprovalsFallbackSheet(pending: vm.detail?.pendingApprovals ?? [])
+            GroupEventApprovalsView(eventId: eventId)
         }
         .jjtPageGestures()
     }
@@ -1202,7 +1202,7 @@ struct GroupEventDetailView: View {
             onVerifyClick(id)
             return
         }
-        showVerifyFallback = true
+        showVerifyPage = true
     }
 
     private func openApprovals(_ id: Int64) {
@@ -1210,7 +1210,7 @@ struct GroupEventDetailView: View {
             onApprovalsClick(id)
             return
         }
-        showApprovalsFallback = true
+        showApprovalsPage = true
     }
 
     private func openResubmit(_ id: Int64) {
@@ -1218,7 +1218,7 @@ struct GroupEventDetailView: View {
             onResubmitClick(id)
             return
         }
-        showResubmitFallback = true
+        showResubmitPage = true
     }
 }
 
@@ -1345,224 +1345,6 @@ private struct DetailSectionTitle: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.top, 18)
             .padding(.bottom, 8)
-    }
-}
-
-// MARK: - 票 13 兜底：最小只读核销码（未注入 onVerifyClick 时使用）
-
-private struct VerifyCodeFallbackSheet: View {
-
-    let eventId: Int64
-    @Environment(\.dismiss) private var dismiss
-    @State private var code: String?
-    @State private var loading = true
-    @State private var error: String?
-    @State private var copied = false
-
-    var body: some View {
-        ZStack {
-            Noir.noir.ignoresSafeArea()
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        LucideIcon(name: "ic_lucide_chevron_left", size: 18, color: .white.opacity(0.7))
-                            .frame(width: 36, height: 36)
-                            .background(Color.white.opacity(0.05))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    Spacer().frame(width: 10)
-                    Text("组局核销码")
-                        .font(.system(size: 16, weight: .semibold, design: .serif))
-                        .foregroundStyle(Noir.ivory)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-                .padding(.bottom, 8)
-                Rectangle()
-                    .fill(Noir.goldLine)
-                    .frame(height: 1)
-                Spacer()
-                if loading {
-                    ProgressView()
-                        .tint(Noir.crimson)
-                } else if let code, !code.isEmpty {
-                    VStack(spacing: 0) {
-                        Text("向门店/运营出示以下核销码")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.white.opacity(0.5))
-                        Text(groupedCode(code))
-                            .font(.system(size: 34, weight: .bold, design: .monospaced))
-                            .tracking(4)
-                            .foregroundStyle(Noir.goldPale)
-                            .multilineTextAlignment(.center)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 28)
-                            .background(
-                                Noir.gold.opacity(0.1),
-                                in: RoundedRectangle(cornerRadius: 22, style: .continuous)
-                            )
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 22, style: .continuous)
-                                    .stroke(Noir.gold.opacity(0.45), lineWidth: 1)
-                            )
-                            .padding(.top, 18)
-                        Button {
-                            UIPasteboard.general.string = code
-                            copied = true
-                            Task {
-                                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                                await MainActor.run { copied = false }
-                            }
-                        } label: {
-                            Text(copied ? "已复制" : "复制核销码")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(Noir.goldLight)
-                                .padding(.vertical, 8)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .padding(.top, 8)
-                        Text("组局已付清即可核销；组局将在活动开始 24 小时后自动结束，保证金届时按裁决结算。")
-                            .font(.system(size: 11))
-                            .lineSpacing(4)
-                            .foregroundStyle(.white.opacity(0.35))
-                            .multilineTextAlignment(.center)
-                            .padding(.top, 4)
-                    }
-                    .padding(.horizontal, 32)
-                    .frame(maxWidth: .infinity)
-                } else {
-                    VStack(spacing: 12) {
-                        Text(error ?? "核销码暂不可用")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.6))
-                            .multilineTextAlignment(.center)
-                        Button {
-                            load()
-                        } label: {
-                            Text("重试")
-                                .font(.system(size: 14, weight: .medium))
-                                .foregroundStyle(Noir.goldLight)
-                        }
-                        .buttonStyle(.plain)
-                    }
-                    .padding(.horizontal, 32)
-                }
-                Spacer()
-            }
-        }
-        .task { load() }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(Noir.noir)
-    }
-
-    private func load() {
-        loading = true
-        error = nil
-        Task { @MainActor in
-            do {
-                let resp = try await GroupEventAPI.v2VerifyCode(id: eventId)
-                code = resp.code
-                loading = false
-            } catch {
-                self.error = error.localizedDescription
-                code = nil
-                loading = false
-            }
-        }
-    }
-
-    private func groupedCode(_ raw: String) -> String {
-        var parts: [String] = []
-        var current = ""
-        for ch in raw {
-            current.append(ch)
-            if current.count == 4 {
-                parts.append(current)
-                current = ""
-            }
-        }
-        if !current.isEmpty { parts.append(current) }
-        return parts.joined(separator: " ")
-    }
-}
-
-// MARK: - 票 13 兜底：最小只读待审批名单（未注入 onApprovalsClick 时使用）
-
-private struct ApprovalsFallbackSheet: View {
-
-    let pending: [JoinRecordItem]
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack {
-            Noir.noir.ignoresSafeArea()
-            VStack(spacing: 0) {
-                HStack(spacing: 0) {
-                    Button {
-                        dismiss()
-                    } label: {
-                        LucideIcon(name: "ic_lucide_chevron_left", size: 18, color: .white.opacity(0.7))
-                            .frame(width: 36, height: 36)
-                            .background(Color.white.opacity(0.05))
-                            .clipShape(Circle())
-                    }
-                    .buttonStyle(.plain)
-                    Spacer().frame(width: 10)
-                    Text("审批报名")
-                        .font(.system(size: 16, weight: .semibold, design: .serif))
-                        .foregroundStyle(Noir.ivory)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .padding(.horizontal, 16)
-                .padding(.top, 16)
-                .padding(.bottom, 8)
-                Rectangle()
-                    .fill(Noir.goldLine)
-                    .frame(height: 1)
-                if pending.isEmpty {
-                    Spacer()
-                    Text("暂无待审批报名")
-                        .font(.system(size: 12))
-                        .foregroundStyle(.white.opacity(0.4))
-                    Spacer()
-                } else {
-                    ScrollView {
-                        LazyVStack(spacing: 10) {
-                            ForEach(pending) { item in
-                                HStack(spacing: 10) {
-                                    AppAvatar(url: item.avatar, size: 40)
-                                    Text(item.nickname ?? "用户\(item.userId)")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(Noir.ivory)
-                                        .lineLimit(1)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                    Text("待审批")
-                                        .font(.system(size: 11, weight: .medium))
-                                        .foregroundStyle(Noir.goldLight)
-                                }
-                                .padding(12)
-                                .background(
-                                    Color.white.opacity(0.04),
-                                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                )
-                                .overlay(
-                                    RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                        .stroke(Color.white.opacity(0.08), lineWidth: 1)
-                                )
-                            }
-                        }
-                        .padding(16)
-                    }
-                }
-            }
-        }
-        .presentationDetents([.medium, .large])
-        .presentationBackground(Noir.noir)
     }
 }
 
