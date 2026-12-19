@@ -2,13 +2,17 @@ import SwiftUI
 
 /// 暗夜选美主页（对齐安卓 PageantHomeScreen）：
 /// 顶栏（今日可投） → 舞台 Hero（倒计时） → 参赛要求 → 我要参选 →
-/// 投票榜 TOP 50（一排 3 张左右滑） → 全部参赛者 → 投票播报 → 我的资产
+/// 投票人荣耀榜（前三领奖台 + 4-20 荣耀席） →
+/// 参赛榜 TOP 50（一排 3 张左右滑） → 全部参赛者 → 投票播报 → 我的资产
 struct PageantHomeView: View {
 
     @StateObject private var vm = PageantHomeViewModel()
     @Environment(\.dismiss) private var dismiss
     @State private var showEntrySheet = false
     @State private var openEntryId: Int64?
+    @State private var profileUserId: Int64?
+    @State private var showVoterPrivacySheet = false
+    @State private var localToast: String?
     /// 每分钟刷新倒计时
     @State private var nowMs: Int64 = Int64(Date().timeIntervalSince1970 * 1000)
 
@@ -25,9 +29,36 @@ struct PageantHomeView: View {
             } else if let activity = vm.activity {
                 content(activity)
             }
+
+            // 我的投票信息（隐藏/恢复本人详细投票信息）
+            if showVoterPrivacySheet {
+                PageantVoterPrivacyOverlay(
+                    hidden: vm.voterHidden,
+                    busy: vm.voterHiddenBusy,
+                    onDismiss: { showVoterPrivacySheet = false },
+                    onConfirm: { confirmVoterHidden() }
+                )
+                .zIndex(100)
+            }
+
+            // 本页内可见的轻提示（MainTabView 全局 toast 会被 fullScreenCover 遮挡）
+            if let localToast {
+                VStack {
+                    Text(localToast)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Noir.ivory)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(Noir.noir3.opacity(0.95), in: Capsule())
+                        .padding(.top, 20)
+                    Spacer()
+                }
+                .allowsHitTesting(false)
+                .zIndex(110)
+            }
         }
         .task { vm.load() }
-        // 5 秒轮询：榜单票数/播报实时更新（静默刷新不闪加载态）
+        // 5 秒轮询：榜单票数/播报实时更新（静默刷新不闪加载态）；每 3 次刷新一次荣耀榜（15 秒）
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 5_000_000_000)
@@ -56,6 +87,20 @@ struct PageantHomeView: View {
                 PageantEntryView(entryId: id)
             }
         }
+        // 荣耀榜点击他人 → 对方主页
+        .fullScreenCover(isPresented: Binding(
+            get: { profileUserId != nil },
+            set: { if !$0 { profileUserId = nil } }
+        )) {
+            if let id = profileUserId {
+                UserProfileView(userId: id)
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jjtToast)) { note in
+            if let text = note.object as? String {
+                showLocalToast(text)
+            }
+        }
         .jjtPageGestures()
     }
 
@@ -68,6 +113,15 @@ struct PageantHomeView: View {
                 heroStage(activity)
                 rulesCard(activity)
                 enterButton(activity)
+                if voterBoardVisible(activity) {
+                    PageantVoterHonourBoard(
+                        voters: vm.voterRank,
+                        onOpenPrivacy: { showVoterPrivacySheet = true },
+                        onUserClick: { profileUserId = $0 }
+                    )
+                    .padding(.horizontal, 20)
+                    .padding(.top, 32)
+                }
                 rankingCarousel
                 allEntriesHeader
                 entriesGrid
@@ -278,7 +332,7 @@ struct PageantHomeView: View {
         .padding(.top, 16)
     }
 
-    // MARK: - 投票榜 TOP 50（一排 3 张，左右滑动；对齐安卓 V121b）
+    // MARK: - 参赛榜 TOP 50（一排 3 张，左右滑动；对齐安卓 V121b / v252 UI-SPEC 4）
 
     @ViewBuilder
     private var rankingCarousel: some View {
@@ -287,24 +341,25 @@ struct PageantHomeView: View {
             .prefix(50)
         if !ranked.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .bottom, spacing: 0) {
-                    Text("投票榜")
+                HStack(alignment: .firstTextBaseline, spacing: 0) {
+                    Text("参赛榜 TOP 50")
                         .font(.system(size: 16, weight: .bold, design: .serif))
                         .foregroundStyle(Noir.ivory)
-                    Text("TOP 50")
-                        .font(.system(size: 16, weight: .bold, design: .serif))
-                        .foregroundStyle(Noir.goldLight)
-                        .padding(.leading, 6)
+                        .lineLimit(1)
                     Text("RANKING")
-                        .font(.system(size: 9, design: .serif).italic())
-                        .tracking(2.5)
-                        .foregroundStyle(.white.opacity(0.25))
-                        .padding(.leading, 10)
-                    Spacer()
+                        .font(.system(size: 10, weight: .regular, design: .serif).italic())
+                        .tracking(2)
+                        .foregroundStyle(Noir.ivory.opacity(0.48))
+                        .lineLimit(1)
+                        .padding(.leading, 8)
+                    Spacer(minLength: 8)
                     Text("左右滑动查看")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .font(.system(size: 10, weight: .regular))
+                        .tracking(0)
+                        .foregroundStyle(Noir.ivory.opacity(0.56))
+                        .lineLimit(1)
                 }
+                .frame(height: 24)
                 .padding(.horizontal, 20)
 
                 let cardWidth = (UIScreen.main.bounds.width - 60) / 3
@@ -535,40 +590,112 @@ struct PageantHomeView: View {
             .padding(.top, 28)
         }
     }
+
+    // MARK: - 荣耀榜显隐与隐私弹层操作
+
+    /// 荣耀榜：投票已开启（start_time 为空或已到）且榜单非空才展示
+    private func voterBoardVisible(_ activity: PageantActivity) -> Bool {
+        let notStarted = (activity.startTime ?? 0) > nowMs
+        return !notStarted && !vm.voterRank.isEmpty
+    }
+
+    /// 确认隐藏/恢复：进行中禁用重复提交；失败弹层不关，由统一提示告知错误
+    private func confirmVoterHidden() {
+        let target = !vm.voterHidden
+        Task { @MainActor in
+            if await vm.setVoterHidden(target) {
+                showVoterPrivacySheet = false
+            }
+        }
+    }
+
+    private func showLocalToast(_ text: String) {
+        withAnimation { localToast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await MainActor.run {
+                if localToast == text {
+                    withAnimation { localToast = nil }
+                }
+            }
+        }
+    }
 }
 
-// MARK: - ViewModel（5 秒轮询静默刷新）
+// MARK: - ViewModel（5 秒轮询静默刷新；每 15 秒刷新荣耀榜）
 
 @MainActor
 final class PageantHomeViewModel: ObservableObject {
     @Published var activity: PageantActivity?
     @Published var entries: [PageantEntry] = []
     @Published var feed: [PageantFeedItem] = []
+    @Published var voterRank: [PageantEntryDetail.Voter] = []
+    @Published var voterHidden = false
+    @Published var voterHiddenBusy = false
     @Published var isLoading = false
     @Published var notStarted = false
 
+    /// 页面 5 秒轮询计数：每 3 次刷新一次荣耀榜（15 秒）
+    private var refreshTick = 0
+
     func load() {
         guard !isLoading, activity == nil else { return }
+        refreshTick = 0
         isLoading = true
         Task {
             async let a = PageantAPI.activity()
             async let e = PageantAPI.entries()
             async let f = PageantAPI.feed()
-            activity = try? await a
+            async let r = PageantAPI.voterRank()
+            let loadedActivity = try? await a
+            activity = loadedActivity
             entries = (try? await e) ?? []
             feed = (try? await f) ?? []
+            if let rank = try? await r { voterRank = rank }
+            if let hidden = loadedActivity?.voterHidden { voterHidden = hidden }
             // 无在办活动（后端约定 404/空）→ 筹备中
-            notStarted = activity == nil
+            notStarted = loadedActivity == nil
             isLoading = false
         }
     }
 
-    /// 轮询静默刷新（不动 isLoading，不闪加载态）
+    /// 轮询静默刷新（不动 isLoading，不闪加载态）；荣耀榜每 15 秒刷新一次，失败保留旧数据
     func refresh() {
+        refreshTick += 1
+        let shouldRefreshRank = refreshTick % 3 == 0
         Task {
             if let a = try? await PageantAPI.activity() { activity = a }
             if let e = try? await PageantAPI.entries() { entries = e }
             if let f = try? await PageantAPI.feed() { feed = f }
+            if shouldRefreshRank, let rank = try? await PageantAPI.voterRank() {
+                voterRank = rank
+            }
+        }
+    }
+
+    /// 隐藏/恢复我的投票信息；成功刷新荣耀榜与活动并返回 true（静默成功），
+    /// 失败弹统一提示并返回 false（进行中重复调用被忽略）
+    func setVoterHidden(_ hidden: Bool) async -> Bool {
+        guard !voterHiddenBusy else { return false }
+        voterHiddenBusy = true
+        defer { voterHiddenBusy = false }
+        do {
+            _ = try await PageantAPI.setVoterHidden(hidden)
+            voterHidden = hidden
+            if let rank = try? await PageantAPI.voterRank() { voterRank = rank }
+            if let a = try? await PageantAPI.activity() { activity = a }
+            return true
+        } catch let error as APIError {
+            if case .business(_, let message) = error {
+                let trimmed = message.trimmingCharacters(in: .whitespacesAndNewlines)
+                jjtShowToast(trimmed.isEmpty ? "操作失败" : message)
+            } else {
+                jjtShowToast("网络异常")
+            }
+            return false
+        } catch {
+            jjtShowToast("网络异常")
+            return false
         }
     }
 }

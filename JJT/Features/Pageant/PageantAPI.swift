@@ -106,7 +106,7 @@ struct PageantEntryDetail: Decodable {
     struct Voter: Decodable {
         /// 已隐藏且非本人时服务端不下发
         let userId: Int64?
-        /// 隐藏后为「首字***」
+        /// 隐藏后为服务端脱敏昵称（「首字****」）
         let nickname: String?
         let avatar: String?
         let avatarFrame: String?
@@ -197,6 +197,11 @@ enum PageantAPI {
     /// 投票贡献榜（按投票人聚合累计票数倒序）
     static func entryVoters(id: Int64) async throws -> [PageantEntryDetail.Voter] {
         try await APIClient.shared.get("app-api/member/pageant/entry/voters", query: ["id": "\(id)"])
+    }
+
+    /// 投票人荣耀榜：当前期累计票数前 20（已隐藏者昵称由服务端脱敏；票数照常下发）
+    static func voterRank() async throws -> [PageantEntryDetail.Voter] {
+        try await APIClient.shared.get("app-api/member/pageant/voter-rank")
     }
 
     /// 隐藏/恢复我的投票信息
