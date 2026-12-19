@@ -411,7 +411,7 @@ final class ConversationListViewModel: ObservableObject {
     func start() {
         if !started {
             started = true
-            for name in [Notification.Name.jjtIMDataRefresh, .jjtIMConversationLocalChanged] {
+            for name in [Notification.Name.jjtIMDataRefresh, .jjtIMConversationLocalChanged, .jjtIMNewMessage] {
                 observers.append(NotificationCenter.default.addObserver(
                     forName: name, object: nil, queue: .main
                 ) { [weak self] _ in
@@ -651,6 +651,10 @@ final class ConversationListViewModel: ObservableObject {
         switch msg.elemType {
         case .ELEM_TYPE_TEXT: return msg.textElem?.text ?? ""
         case .ELEM_TYPE_IMAGE: return "[图片]"
+        // 带上时长，私聊列表也能看出是语音且多长（对齐安卓 toBrief）
+        case .ELEM_TYPE_SOUND:
+            let sec = Int(msg.soundElem?.duration ?? 0)
+            return sec > 0 ? "[语音] \(sec)″" : "[语音]"
         case .ELEM_TYPE_CUSTOM:
             if let data = msg.customElem?.data,
                let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

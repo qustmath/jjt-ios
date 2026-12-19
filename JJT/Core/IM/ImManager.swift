@@ -91,6 +91,8 @@ final class ImManager: NSObject {
             convListener = l
             V2TIMManager.sharedInstance().addConversationListener(listener: l)
         }
+        // 收到语音即后台下载，打开聊天页即可直接播（对齐安卓 ChatVoiceCache.startPrefetchListener）
+        ChatVoiceCache.shared.startPrefetchListener()
     }
 
     /// App 回前台：广播数据刷新（对齐安卓 notifyForeground）
@@ -338,11 +340,16 @@ final class ImManager: NSObject {
         }
     }
 
-    /// 发送语音消息（本地录音文件路径 + 时长秒；大厅语音公屏用）
+    /// 发送语音消息（本地录音文件路径 + 时长秒；单聊/群聊共用，对齐安卓 sendSoundMessage / sendGroupSoundMessage）
     func sendSound(_ localPath: String, seconds: Int32, to peerId: String, isGroup: Bool, cloudCustomData: String? = nil) async throws {
         guard let msg = V2TIMManager.sharedInstance().createSoundMessage(audioFilePath: localPath, duration: seconds) else { return }
         msg.cloudCustomData = cloudCustomData?.data(using: .utf8)
         try await send(msg, to: peerId, isGroup: isGroup)
+    }
+
+    /// 发送单聊语音消息（对齐安卓 ImManager.sendSoundMessage；走腾讯 IM C2C）
+    func sendC2CSound(_ localPath: String, seconds: Int32, to userId: String, cloudCustomData: String? = nil) async throws {
+        try await sendSound(localPath, seconds: seconds, to: userId, isGroup: false, cloudCustomData: cloudCustomData)
     }
 
     /// 设置自己的 IM 名片（昵称+头像）

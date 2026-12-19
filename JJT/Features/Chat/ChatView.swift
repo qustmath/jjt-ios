@@ -2,7 +2,7 @@ import SwiftUI
 import PhotosUI
 
 /// 聊天页 — 单聊/群聊（对齐安卓 ChatScreen）
-/// 支持：文本 / 图片(双指缩放预览) / 礼物 / 表情包 / 红包 / 帖子分享卡片 / 引用 / 历史翻页
+/// 支持：文本 / 语音 / 图片(双指缩放预览) / 礼物 / 表情包 / 红包 / 帖子分享卡片 / 引用 / 历史翻页
 struct ChatView: View {
 
     let peerId: String
@@ -14,6 +14,7 @@ struct ChatView: View {
     @StateObject private var prank = PrankState()
     @ObservedObject private var bgStore = ChatBackgroundStore.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var input = ""
     @State private var quote: ChatMessage?
@@ -43,6 +44,18 @@ struct ChatView: View {
     @State private var lastScrolledMsg: String?
     /// 输入框焦点（键盘与功能面板互斥：点 + 收键盘展开面板，点输入框收面板弹键盘）
     @FocusState private var inputFocused: Bool
+
+    // 最小语音输入入口（正式输入区重构由票 07 承接；对齐安卓按住说话 60s 自动发送）
+    @State private var voiceMode = false
+    @State private var recorder = LobbyVoiceRecorder()
+    @State private var recording = false
+    @State private var recordSeconds = 0
+    @State private var pressStarted = false
+    /// 满 60 秒自动发送标记：松手分支据此跳过二次 stop，避免重复发送/误报太短
+    @State private var autoSent = false
+    @State private var recordStartedAt: Date?
+    @State private var recordTimer: Task<Void, Never>?
+    @State private var recordToken = 0
 
     private enum PanelKind { case actions, stickers }
 
@@ -78,6 +91,11 @@ struct ChatView: View {
         .onAppear {
             vm.initIm(peerId: peerId, isGroup: isGroup)
             prank.loadEffects()
+        }
+        // 离开聊天页 / 退后台：录音器与播放器是全局单例，不释放会一直占着麦克风/音频资源
+        .onDisappear { cleanupVoice() }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .background { cleanupVoice() }
         }
         .alert(vm.groupDeleted ? "群聊已删除" : "提示", isPresented: Binding(
             get: { vm.error != nil },
@@ -566,6 +584,7 @@ struct ChatView: View {
                 .clipShape(RoundedRectangle(cornerRadius: 14))
         case .image:
             let thumb = msg.imageThumbUrl ?? msg.imageUrl ?? ""
+
             Group {
                 if thumb.hasPrefix("http") || thumb.hasPrefix("/") {
                     if thumb.hasPrefix("http") {
@@ -587,6 +606,8 @@ struct ChatView: View {
             .onTapGesture {
                 previewImageUrl = msg.imageUrl ?? msg.imageThumbUrl
             }
+        case .voice:
+            ChatVoiceBubble(msg: msg) { handleVoiceTap(msg) }
         case .gift:
             HStack(spacing: 10) {
                 GiftIconView(icon: msg.giftIcon, size: 44, scale: CGFloat(msg.giftScale) / 100)
@@ -711,20 +732,39 @@ struct ChatView: View {
 
     private var inputBar: some View {
         HStack(spacing: 10) {
-            TextField("说点什么…", text: $input)
-                .noirField()
-                .focused($inputFocused)
-                .onSubmit { sendText() }
-            Button { sendText() } label: {
-                Image(systemName: "paperplane.fill")
-                    .font(.system(size: 16))
-                    .foregroundStyle(.white)
+            // 左：语音 / 键盘双向切换（最小入口，正式输入区重构归票 07）
+            Button {
+                toggleVoiceMode()
+            } label: {
+                Image(systemName: voiceMode ? "keyboard" : "mic")
+                    .font(.system(size: 17))
+                    .foregroundStyle(voiceMode ? Noir.gold : .white.opacity(0.75))
                     .frame(width: 38, height: 38)
-                    .background(LinearGradient(colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine],
-                                               startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .background(voiceMode ? Noir.wine.opacity(0.6) : Color.white.opacity(0.05))
                     .clipShape(Circle())
+                    .overlay(Circle().stroke(Noir.hairlineGold, lineWidth: 1))
             }
-            .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
+            .buttonStyle(.plain)
+            .accessibilityLabel(voiceMode ? "切换键盘输入" : "切换语音输入")
+
+            if voiceMode {
+                voiceCapsule
+            } else {
+                TextField("说点什么…", text: $input)
+                    .noirField()
+                    .focused($inputFocused)
+                    .onSubmit { sendText() }
+                Button { sendText() } label: {
+                    Image(systemName: "paperplane.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(.white)
+                        .frame(width: 38, height: 38)
+                        .background(LinearGradient(colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine],
+                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
+                        .clipShape(Circle())
+                }
+                .disabled(input.trimmingCharacters(in: .whitespaces).isEmpty)
+            }
             Button {
                 // 展开面板前先收键盘，两者同槽位互斥（对齐微信/安卓）
                 inputFocused = false
@@ -746,6 +786,153 @@ struct ChatView: View {
             // 点输入框弹键盘时收起面板，避免面板被键盘盖住
             if focused, panel != nil { withAnimation { panel = nil } }
         }
+    }
+
+    // MARK: - 语音（最小录音入口 + 气泡点击播放）
+
+    private var voiceCapsule: some View {
+        Text(recording ? "松手发送 · \(recordSeconds)/60 秒" : "按住 说话")
+            .font(.system(size: 13))
+            .foregroundStyle(recording ? .white : .white.opacity(0.55))
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background(recording ? Noir.crimsonDeep : Color.white.opacity(0.05))
+            .overlay(Capsule().stroke(Noir.hairlineGold, lineWidth: 1))
+            .clipShape(Capsule())
+            .contentShape(Capsule())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { _ in
+                        if !pressStarted { handleVoicePressStart() }
+                    }
+                    .onEnded { _ in
+                        guard pressStarted else { return }
+                        pressStarted = false
+                        if autoSent {
+                            autoSent = false
+                            return
+                        }
+                        finishVoiceRecording(send: true)
+                    }
+            )
+    }
+
+    private func handleVoicePressStart() {
+        pressStarted = true
+        autoSent = false
+        recordSeconds = 0
+        recordToken += 1
+        let token = recordToken
+        Task { @MainActor in
+            if let err = await recorder.start() {
+                if token == recordToken { pressStarted = false }
+                jjtShowToast(err)
+                return
+            }
+            // 授权/启动期间手指已松开或页面已离开：取消刚启动的录音，避免麦克风泄漏
+            guard token == recordToken, pressStarted else {
+                recorder.cancel()
+                return
+            }
+            recording = true
+            recordStartedAt = Date()
+            recordTimer?.cancel()
+            recordTimer = Task { @MainActor in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 200_000_000)
+                    if Task.isCancelled { break }
+                    guard recording else { break }
+                    if let started = recordStartedAt {
+                        recordSeconds = min(LobbyVoiceRecorder.maxSeconds,
+                                            max(0, Int(Date().timeIntervalSince(started))))
+                    }
+                    if recordSeconds >= LobbyVoiceRecorder.maxSeconds {
+                        // 满 60 秒自动停录并发送（对齐安卓）
+                        finishVoiceRecording(send: true, auto: true)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    private func finishVoiceRecording(send: Bool, auto: Bool = false) {
+        recordTimer?.cancel()
+        recordTimer = nil
+        guard recording else { return }
+        if auto { autoSent = true }
+        recording = false
+        recordStartedAt = nil
+        let r = recorder.stop()
+        if send {
+            if let path = r.path {
+                vm.sendVoice(localPath: path, seconds: r.seconds)
+            } else if let err = r.error {
+                jjtShowToast(err)
+            }
+        } else if let path = r.path {
+            try? FileManager.default.removeItem(atPath: path)
+        }
+    }
+
+    private func toggleVoiceMode() {
+        if voiceMode {
+            cancelVoiceRecording()
+        }
+        voiceMode.toggle()
+        if voiceMode {
+            inputFocused = false
+            withAnimation { panel = nil }
+        }
+    }
+
+    private func cancelVoiceRecording() {
+        recordToken += 1
+        recordTimer?.cancel()
+        recordTimer = nil
+        pressStarted = false
+        autoSent = false
+        if recording { recorder.cancel() }
+        recording = false
+        recordSeconds = 0
+        recordStartedAt = nil
+    }
+
+    private func cleanupVoice() {
+        cancelVoiceRecording()
+        LobbyVoicePlayer.shared.stop()
+    }
+
+    private func resolveVoicePath(_ msg: ChatMessage) -> String? {
+        if let path = msg.soundPath, !path.isEmpty {
+            if path.hasPrefix("http") || FileManager.default.fileExists(atPath: path) {
+                return path
+            }
+        }
+        return ChatVoiceCache.shared.cachedPath(msg.msgId)
+    }
+
+    private func handleVoiceTap(_ msg: ChatMessage) {
+        let key = msg.localId
+        if let path = resolveVoicePath(msg) {
+            // 模型里的 soundPath 可能还没被回调刷上；文件在盘上就直接播并顺手回填
+            if msg.soundPath != path { vm.retrySoundDownload(msgId: msg.msgId) }
+            if LobbyVoicePlayer.shared.playingMsgId == key {
+                LobbyVoicePlayer.shared.stop()
+            } else {
+                LobbyVoicePlayer.shared.toggle(msgId: key, path: path) {
+                    jjtShowToast("语音播放失败，请重试")
+                }
+            }
+            return
+        }
+        // 接收方地址/文件还没就绪：明确提示并现场重试下载
+        if msg.soundDownloadFailed {
+            jjtShowToast("语音加载失败，请重试")
+        } else {
+            jjtShowToast("正在下载语音…")
+        }
+        vm.retrySoundDownload(msgId: msg.msgId)
     }
 
     private func sendText() {
@@ -854,6 +1041,58 @@ struct ChatView: View {
             vm.sendImage(localPath: file.path)
             photoItem = nil
         }
+    }
+}
+
+// MARK: - 语音气泡（对齐安卓 ChatScreen VoiceBubble）
+
+/// 语音气泡：宽度随时长增长（1 秒 84pt → 60 秒 200pt），点击播放一次。
+/// 我方：时长在左、喇叭在右；对方相反。播放中图标切波形均衡器态。
+private struct ChatVoiceBubble: View {
+
+    let msg: ChatMessage
+    let onTap: () -> Void
+
+    @ObservedObject private var player = LobbyVoicePlayer.shared
+
+    var body: some View {
+        let seconds = min(60, max(1, msg.soundDuration))
+        let width = min(200, 84 + CGFloat(seconds - 1) * 2)
+        let playing = player.playingMsgId == msg.localId
+        let icon = playing ? "waveform" : "speaker.wave.2.fill"
+        HStack(spacing: 8) {
+            if msg.isMine {
+                Text("\(seconds)″")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.9))
+                Image(systemName: icon)
+                    .font(.system(size: 14))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .accessibilityLabel(playing ? "播放中" : "播放语音")
+            } else {
+                Image(systemName: icon)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Noir.gold)
+                    .accessibilityLabel(playing ? "播放中" : "播放语音")
+                Text("\(seconds)″")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.white.opacity(0.8))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .frame(width: width, alignment: .leading)
+        .background(msg.isMine
+                    ? AnyShapeStyle(LinearGradient(colors: [Noir.crimsonDeep, Noir.wine],
+                                                   startPoint: .topLeading, endPoint: .bottomTrailing))
+                    : AnyShapeStyle(Noir.noir2))
+        .clipShape(RoundedRectangle(cornerRadius: 14))
+        .overlay(
+            RoundedRectangle(cornerRadius: 14)
+                .stroke(Color.white.opacity(msg.isMine ? 0 : 0.06), lineWidth: 1)
+        )
+        .contentShape(Rectangle())
+        .onTapGesture { onTap() }
     }
 }
 

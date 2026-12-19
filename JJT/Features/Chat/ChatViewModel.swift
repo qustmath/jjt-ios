@@ -6,6 +6,7 @@ import ImSDK_Plus
 enum ChatMsgKind {
     case text
     case image
+    case voice
     case gift
     case sticker
     case redPacket
@@ -30,6 +31,13 @@ struct ChatMessage: Identifiable {
     var imageThumbUrl: String?
     var imageWidth = 0
     var imageHeight = 0
+    // 语音（soundPath 为本机录音路径或已下载的本地缓存路径；duration 秒）
+    var soundPath: String?
+    var soundDuration = 0
+    /// 语音正在后台下载（点击气泡时的反馈/去重用）
+    var soundDownloading = false
+    /// 语音下载失败（点击气泡提示重试）
+    var soundDownloadFailed = false
     // 礼物
     var giftName: String?
     var giftIcon: String?
@@ -120,6 +128,12 @@ final class ChatViewModel: ObservableObject {
     private var refreshObserver: NSObjectProtocol?
     /// 已发过的红包 packetId（同一红包只允许发一条 IM 消息）
     private var sentRedPacketIds = Set<Int64>()
+    /// 收到的语音 elem 暂存（msgId -> elem），点气泡时地址未就绪用于现场重试下载
+    private var soundElems: [String: V2TIMSoundElem] = [:]
+
+    /// 语音消息时长边界（秒，对齐录音器 1~60s）
+    static let minVoiceSeconds = 1
+    static let maxVoiceSeconds = 60
 
     deinit {
         if let observer { NotificationCenter.default.removeObserver(observer) }
@@ -289,6 +303,8 @@ final class ChatViewModel: ObservableObject {
         let merged = historyOnly.filter { !claimOptimistic($0) }
         messages = merged + messages
         hasMoreHistory = raws.count >= 20
+        // 语音消息：历史里接收方的语音没有本机录音文件，入列后补下载本地缓存
+        backfillSoundUrls(raws)
         await enrichSenders()
     }
 
@@ -313,6 +329,8 @@ final class ChatViewModel: ObservableObject {
         messages = olderOnly + messages
         hasMoreHistory = raws.count >= 20
         isLoadingMore = false
+        // 语音消息：更早历史里的语音同样需要补下载本地缓存
+        backfillSoundUrls(raws)
         await enrichSenders()
         return hasMoreHistory
     }
@@ -397,8 +415,24 @@ final class ChatViewModel: ObservableObject {
             // 视频消息占位（同 Android base("[视频]")）：供查找结果定位/历史占位，不丢消息
             return base("[视频]")
         case .ELEM_TYPE_SOUND:
-            // 语音占位（票 06 接入完整语音发送/解析后替换）：保证查找定位与历史不丢语音消息
-            return base("[语音]")
+            guard let sound = msg.soundElem else { return base("[语音]") }
+            if let mid = msg.msgID, !mid.isEmpty {
+                if soundElems.count >= 400 { soundElems.removeAll() }
+                soundElems[mid] = sound
+            }
+            // path 只在自己发的消息上可靠（本机录音文件）；接收方要先异步下载本地缓存，
+            // 这里只取能立刻拿到的值：本机存在的录音路径，或「收到即预取」已下好的缓存
+            var localPath: String?
+            if let path = sound.path, !path.isEmpty, FileManager.default.fileExists(atPath: path) {
+                localPath = path
+            } else {
+                localPath = ChatVoiceCache.shared.cachedPath(msg.msgID)
+            }
+            var m = base("[语音]")
+            m.kind = .voice
+            m.soundPath = localPath
+            m.soundDuration = Int(sound.duration)
+            return m
         case .ELEM_TYPE_CUSTOM:
             guard let data = msg.customElem?.data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -520,6 +554,46 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
+    /// 发送语音（本地录音文件绝对路径 + 时长秒；对齐安卓 sendSoundMessage）
+    /// 先过发送前预检（非互关限一条/禁言/封禁），时长越界/文件异常直接拦截提示。
+    func sendVoice(localPath: String, seconds: Int) {
+        guard seconds >= Self.minVoiceSeconds else {
+            error = "说话时间太短"
+            return
+        }
+        guard seconds <= Self.maxVoiceSeconds else {
+            error = "语音时长不能超过\(Self.maxVoiceSeconds)秒"
+            return
+        }
+        let attrs = (try? FileManager.default.attributesOfItem(atPath: localPath)) ?? [:]
+        let size = (attrs[.size] as? NSNumber)?.intValue ?? 0
+        guard size > 0 else {
+            error = "录音失败，请重试"
+            return
+        }
+        Task {
+            if let deny = await MessageCheckAPI.check(scene: isGroup ? "group" : "c2c", target: peerId) {
+                self.error = deny
+                return
+            }
+            do {
+                if isGroup {
+                    try await ImManager.shared.sendSound(localPath, seconds: Int32(seconds), to: peerId, isGroup: true)
+                } else {
+                    try await ImManager.shared.sendC2CSound(localPath, seconds: Int32(seconds), to: peerId)
+                }
+                var m = ChatMessage(isMine: true, senderId: "", senderName: "", senderAvatar: myAvatar,
+                                    text: "[语音]", timestamp: Int64(Date().timeIntervalSince1970))
+                m.kind = .voice
+                m.soundPath = localPath
+                m.soundDuration = seconds
+                appendMine(m)
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
     /// 发送礼物消息（送礼成功后调用）
     func sendGiftMessage(gift: GiftItem, count: Int = 1, toName: String? = nil) {
         var obj: [String: Any] = [
@@ -608,6 +682,81 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
+    // MARK: - 语音下载（对齐安卓 ChatVoiceCache 接入）
+
+    /// 补齐语音消息的可播放本地路径（接收方）。
+    /// `soundElem.path` 是发方设备路径，接收方本机没有；统一交给全局 ChatVoiceCache 下载到本地，
+    /// 完成后按 msgId 回填 soundPath。失败保持 null，点气泡时提示并重试。
+    private func backfillSoundUrls(_ raws: [V2TIMMessage]) {
+        for raw in raws {
+            guard raw.elemType == .ELEM_TYPE_SOUND,
+                  let mid = raw.msgID, !mid.isEmpty,
+                  let elem = raw.soundElem else { continue }
+            // 已经有可播路径（自己的录音 / 之前下载过）就不用再下
+            let current = messages.first(where: { $0.msgId == mid })?.soundPath
+            if isPlayableSoundPath(current) { continue }
+            // 文件其实已在盘上（全局预取先下好、模型还没回填）→ 直接回填，不再重复下载
+            if let cached = ChatVoiceCache.shared.cachedPath(mid) {
+                onSoundReady(mid: mid, path: cached)
+                continue
+            }
+            downloadSound(mid: mid, elem: elem)
+        }
+    }
+
+    /// 交给全局语音缓存下载；完成/失败后按 msgId 回填气泡状态
+    private func downloadSound(mid: String, elem: V2TIMSoundElem) {
+        if let idx = messages.firstIndex(where: { $0.msgId == mid }) {
+            if isPlayableSoundPath(messages[idx].soundPath) { return }
+            if messages[idx].soundDownloading { return }
+            messages[idx].soundDownloading = true
+            messages[idx].soundDownloadFailed = false
+        }
+        ChatVoiceCache.shared.prefetchElem(msgId: mid, elem: elem, onReady: { [weak self] path in
+            Task { @MainActor in self?.onSoundReady(mid: mid, path: path) }
+        }, onFailed: { [weak self] in
+            Task { @MainActor in self?.onSoundFailed(mid: mid) }
+        })
+    }
+
+    private func onSoundReady(mid: String, path: String) {
+        guard let idx = messages.firstIndex(where: { $0.msgId == mid }) else { return }
+        messages[idx].soundPath = path
+        messages[idx].soundDownloading = false
+        messages[idx].soundDownloadFailed = false
+    }
+
+    private func onSoundFailed(mid: String) {
+        guard let idx = messages.firstIndex(where: { $0.msgId == mid }) else { return }
+        messages[idx].soundDownloading = false
+        messages[idx].soundDownloadFailed = true
+    }
+
+    /// 可播放路径判定：远端直链，或本机真实存在的文件（防止缓存被系统清掉后仍误判已就绪）
+    private func isPlayableSoundPath(_ path: String?) -> Bool {
+        guard let path, !path.isEmpty else { return false }
+        if path.hasPrefix("http") { return true }
+        return FileManager.default.fileExists(atPath: path)
+    }
+
+    /// 点气泡时路径还没就绪：先看盘上有没有，没有才触发下载（自愈口）
+    func retrySoundDownload(msgId: String?) {
+        guard let msgId, !msgId.isEmpty else { return }
+        // 文件其实已经下好（全局预取 / 上次下载完成但回调丢失）→ 直接回填，不再提示
+        if let path = ChatVoiceCache.shared.cachedPath(msgId) {
+            onSoundReady(mid: msgId, path: path)
+            return
+        }
+        if let idx = messages.firstIndex(where: { $0.msgId == msgId }), messages[idx].soundDownloading {
+            return
+        }
+        guard let elem = soundElems[msgId] else {
+            onSoundFailed(mid: msgId)
+            return
+        }
+        downloadSound(mid: msgId, elem: elem)
+    }
+
     // MARK: - 内部
 
     private func addMessage(_ msg: V2TIMMessage) {
@@ -617,21 +766,36 @@ final class ChatViewModel: ObservableObject {
         if let mid = msg.msgID, messages.contains(where: { $0.msgId == mid }) { return }
         guard let chatMsg = v2ToChat(msg) else { return }
         // 自己刚发的消息回执/同步：认领本地乐观消息（否则一上一下双条，重进才收敛）
-        if claimOptimistic(chatMsg) { return }
+        if claimOptimistic(chatMsg) {
+            if chatMsg.kind == .voice { backfillSoundUrls([msg]) }
+            return
+        }
         messages.append(chatMsg)
+        // 语音消息：入列后异步补下载本地缓存
+        if chatMsg.kind == .voice {
+            backfillSoundUrls([msg])
+        }
         markRead()
         Task { await enrichSenders() }
     }
 
     /// 用带 msgId 的正式消息认领本地乐观消息（isMine && msgId==nil && 同文同类）：
-    /// 命中则把 msgId 盖章到本地那条上（保持原位），返回 true 表示无需再插入
+    /// 命中则把 msgId 盖章到本地那条上（保持原位），返回 true 表示无需再插入。
+    /// 语音额外按时长匹配，避免连发多条语音时本地录音路径/时长与服务器副本错配。
     @discardableResult
     private func claimOptimistic(_ m: ChatMessage) -> Bool {
-        guard let mid = m.msgId else { return false }
-        guard let idx = messages.lastIndex(where: {
-            $0.msgId == nil && $0.isMine && $0.text == m.text && $0.kind == m.kind
-        }) else { return false }
+        guard let mid = m.msgId, m.isMine else { return false }
+        func matches(_ c: ChatMessage) -> Bool {
+            c.msgId == nil && c.isMine && c.text == m.text && c.kind == m.kind
+        }
+        // 语音优先按时长匹配；时长对不上时退回同文同类，避免重复气泡
+        var idx = messages.firstIndex { matches($0) && (m.kind != .voice || $0.soundDuration == m.soundDuration) }
+        if idx == nil, m.kind == .voice { idx = messages.firstIndex { matches($0) } }
+        guard let idx else { return false }
         messages[idx].msgId = mid
+        if m.kind == .voice, messages[idx].soundPath == nil, let path = m.soundPath {
+            messages[idx].soundPath = path
+        }
         return true
     }
 
