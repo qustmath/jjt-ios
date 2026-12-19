@@ -14,6 +14,8 @@ struct PostInfo: Decodable, Identifiable {
     let userId: Int64?
     let nickname: String?
     let avatar: String?
+    /// 会员段位 1...8（后端直接下发；旧接口缺失时按 vipLevel 段位名映射兜底，对齐安卓 PostInfo.levelTier）
+    let levelTier: Int?
     let vipLevel: String?
     let vipLevelColor: String?
     let levelInTier: Int?

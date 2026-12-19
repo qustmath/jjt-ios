@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// 登录页：密码 / 短信验证码 两种方式（Noir 黑金风）
+/// 登录页：兔子吊坠组合 LOGO + 密码 / 短信验证码 两种方式（Noir 黑金风）
 struct LoginView: View {
 
     @EnvironmentObject private var appState: AppState
@@ -12,35 +12,43 @@ struct LoginView: View {
             ZStack {
                 Noir.background.ignoresSafeArea()
 
-                VStack(spacing: 0) {
-                    header
-                    modeSwitcher
-                        .padding(.top, 28)
-                    form
-                        .padding(.top, 24)
-                    Spacer()
-                    registerLink
-                        .padding(.bottom, 24)
+                // 可滚动：小屏/键盘弹出时表单与注册入口不被遮挡（对齐安卓 LoginScreen verticalScroll + imePadding）
+                ScrollView {
+                    VStack(spacing: 0) {
+                        header
+                        modeSwitcher
+                            .padding(.top, 36)
+                        form
+                            .padding(.top, 24)
+                        registerLink
+                            .padding(.top, 28)
+                    }
+                    .padding(.horizontal, 28)
+                    .padding(.top, 40)
+                    .padding(.bottom, 24)
+                    .frame(maxWidth: .infinity)
                 }
-                .padding(.horizontal, 28)
+                .scrollDismissesKeyboard(.interactively)
             }
         }
         .jjtPageGestures()
     }
 
-    // MARK: - 头部
+    // MARK: - 头部（兔子吊坠组合 LOGO，对齐安卓 LoginScreen.kt：高 190）
 
     private var header: some View {
-        VStack(spacing: 10) {
-            Text("荆棘兔")
-                .font(.system(size: 34, weight: .bold, design: .serif))
-                .foregroundStyle(Noir.goldText)
-            Text("JING JI TU")
-                .font(.system(size: 11, weight: .medium, design: .serif))
-                .tracking(6)
-                .foregroundStyle(Noir.textTertiary)
+        VStack(spacing: 16) {
+            Image("logo_brand")
+                .resizable()
+                .interpolation(.high)
+                .scaledToFit()
+                .frame(height: 190)
+                .accessibilityLabel("荆棘兔")
+            Text("暗夜之中，同类邂逅")
+                .font(.system(size: 12))
+                .tracking(3)
+                .foregroundStyle(.white.opacity(0.4))
         }
-        .padding(.top, 72)
     }
 
     // MARK: - 方式切换

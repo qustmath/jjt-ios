@@ -390,6 +390,7 @@ private extension PostInfo {
                   commentDelta: Int = 0) -> PostInfo {
         PostInfo(
             id: id, userId: userId, nickname: nickname, avatar: avatar,
+            levelTier: levelTier,
             vipLevel: vipLevel, vipLevelColor: vipLevelColor, levelInTier: levelInTier,
             avatarFrame: avatarFrame, avatarFrameScale: avatarFrameScale,
             mediaType: mediaType, title: title, content: content,

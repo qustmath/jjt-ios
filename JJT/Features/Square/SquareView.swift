@@ -326,6 +326,38 @@ private struct PostCard: View {
     /// 封面宽高比：3:4 与 1:1 交错（对齐安卓按 id 奇偶）
     private var aspect: CGFloat { post.id % 2 == 0 ? 0.75 : 1.0 }
 
+    /// 是否 VIP 作者（对齐安卓 hasVip = !post.vipLevel.isNullOrBlank()）
+    private var hasVip: Bool {
+        guard let vip = post.vipLevel else { return false }
+        return !vip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    /// 会员段位 1...8（对齐安卓 PostCard：levelTier ?: vipTierFromName(vipLevel) ?: (VIP 兜底 1)）
+    private var memberTier: Int? {
+        if let tier = post.levelTier { return tier }
+        if let tier = MemberTierTheme.tier(fromName: post.vipLevel) { return tier }
+        return hasVip ? 1 : nil
+    }
+
+    /// VIP 帖卡片边框（对齐安卓 SquareScreen.kt：V1-V3 独立识别色 2pt 边框，V4-V8 段位材质色 1pt 边框；
+    /// 非 VIP 保持原发丝白边 1pt）
+    private var tierBorderStyle: (color: Color, width: CGFloat) {
+        guard hasVip, let tier = memberTier else {
+            return (Color.white.opacity(0.05), 1)
+        }
+        let materialColor = MemberTierTheme.color(hex: post.vipLevelColor, tier: tier)
+        if tier >= 4 {
+            return (materialColor.opacity(0.56), 1)
+        }
+        let lowColors: [Color] = [
+            Color(red: 0x70/255, green: 0xB7/255, blue: 0xFF/255),
+            Color(red: 0xFF/255, green: 0x8B/255, blue: 0x68/255),
+            Color(red: 0x72/255, green: 0xE0/255, blue: 0xD1/255),
+        ]
+        let lowColor = (1...3).contains(tier) ? lowColors[tier - 1] : materialColor
+        return (lowColor.opacity(0.85), 2)
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             // 封面
@@ -437,15 +469,12 @@ private struct PostCard: View {
                     }
                 }
 
-                // 右下角：阅读量 + 点赞数
+                // 右下角：点赞数（2026-11-11 需求：广场列表去除查看数，仅保留点赞）
                 VStack {
                     Spacer()
                     HStack {
                         Spacer()
                         HStack(spacing: 3) {
-                            Image(systemName: "eye").font(.system(size: 10))
-                            Text(Self.formatCount(post.viewCount ?? 0)).font(.system(size: 10))
-                            Spacer().frame(width: 5)
                             Image(systemName: post.liked == true ? "heart.fill" : "heart")
                                 .font(.system(size: 10))
                                 .foregroundStyle(post.liked == true ? Noir.crimsonHot : .white.opacity(0.85))
@@ -537,7 +566,7 @@ private struct PostCard: View {
         .frame(width: width)
         .background(Color(red: 0x14/255, green: 0x14/255, blue: 0x19/255))
         .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.05), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 16).stroke(tierBorderStyle.color, lineWidth: tierBorderStyle.width))
         .contentShape(Rectangle())
         .onTapGesture { onTap(post) }
         // 卡片进入可视区 → 记一次曝光（会话级去重与凑批由 ViewModel 承担）

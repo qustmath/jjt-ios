@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// 首页 — 暗夜奢华风（对齐安卓 HomeScreen.kt）
-/// 结构：顶栏 → 状态行 → 主视觉 banner → 滚动播报 → 蜜兔会入口 →
+/// 结构：全出血轮播（顶部直达，无品牌栏/状态行/铃铛/滚动播报）→ 蜜兔会入口（仅展示）→
 ///       功能目录横滑排 → 今日心动 → 组局日程 → 广场动态 → 页脚
 ///
 /// 注：为真机稳定性，轮播不用 TabView（其在 ScrollView 内高度自适应有坑），
@@ -10,9 +10,7 @@ struct HomeView: View {
 
     @StateObject private var vm = HomeViewModel()
     @State private var toast: String?
-    @State private var city: String?
     @State private var appearedOnce = false
-    @State private var showDiagnostics = false
     @State private var bannerIndex = 0
     @State private var detailPostId: Int64?
     @State private var detailEventId: Int64?
@@ -21,13 +19,10 @@ struct HomeView: View {
     @State private var showSearchGroup = false
     @State private var showQuiz = false
     @State private var showMall = false
-    @State private var showVipClub = false
     @State private var showLobby = false
     // 蜜兔会动画：呼吸辉光 / 徽章扫光（流光改由 TimelineView 逐帧驱动，不走 state）
     @State private var mituGlow = false
     @State private var badgeSheen = false
-    // 铃铛未读红点（IM 未读总数 > 0）
-    @State private var hasUnread = false
 
     /// 今日心动区块开关：2026-10-18 需求暂时隐藏（对齐安卓 SHOW_TODAY_HEARTBEAT）；推荐接口接入后改回 true
     private static let showTodayHeartbeat = false
@@ -46,14 +41,12 @@ struct HomeView: View {
 
             ScrollView {
                 VStack(spacing: 0) {
-                    header
-                    statusRow
+                    // 品牌栏/状态行/铃铛/滚动播报已移除（对齐安卓 678136b）：页面顶部直接全出血轮播
+                    Spacer().frame(height: 8)
 
                     if !vm.banners.isEmpty {
                         heroBanner
                     }
-
-                    ticker
 
                     Spacer().frame(height: 20)
                     // 聊天室广场入口卡（蜜兔会正上方，对齐安卓；目录入口维持隐藏与安卓同口径）
@@ -112,7 +105,6 @@ struct HomeView: View {
                 }
             }
         }
-        .sheet(isPresented: $showDiagnostics) { DiagnosticsSheet() }
         .fullScreenCover(isPresented: Binding(
             get: { detailPostId != nil },
             set: { if !$0 { detailPostId = nil } }
@@ -147,9 +139,6 @@ struct HomeView: View {
         .fullScreenCover(isPresented: $showMall) {
             MallHomeView()
         }
-        .fullScreenCover(isPresented: $showVipClub) {
-            VipClubMainView()
-        }
         // 门店大厅（聊天室，对齐安卓首页「门店大厅」入口）
         .fullScreenCover(isPresented: $showLobby) {
             NightLobbyView()
@@ -158,16 +147,6 @@ struct HomeView: View {
             // 对齐安卓 LifecycleStartEffect：首次进入加载，之后每次回到首页都刷新
             if appearedOnce { vm.load(force: true) } else { vm.load() }
             appearedOnce = true
-            // 未读红点：进首页拉一次总数（实时变化走下方 jjtIMUnreadChanged 监听）
-            Task { hasUnread = await ImManager.shared.totalUnreadCount() > 0 }
-            // 城市定位（拒绝/失败不显示位置块，对齐安卓）
-            if city == nil {
-                Task { city = await CityLocator.shared.currentCity() }
-            }
-        }
-        // IM SDK 未读总数变化 → 红点实时更新（对齐安卓 onTotalUnreadMessageCountChanged）
-        .onReceive(NotificationCenter.default.publisher(for: .jjtIMUnreadChanged)) { note in
-            hasUnread = (note.object as? Int ?? 0) > 0
         }
     }
 
@@ -191,93 +170,6 @@ struct HomeView: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             await MainActor.run { withAnimation { toast = nil } }
         }
-    }
-
-    // MARK: - 顶栏
-
-    private var header: some View {
-        HStack {
-            HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(LinearGradient(colors: [Color(red: 0x3A/255, green: 0x0A/255, blue: 0x16/255), Color(red: 0x12/255, green: 0x06/255, blue: 0x0A/255)], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        .overlay(Circle().stroke(Noir.gold.opacity(0.6), lineWidth: 1))
-                    Text("棘")
-                        .font(.system(size: 15, weight: .bold, design: .serif))
-                        .foregroundStyle(Noir.goldText)
-                }
-                .frame(width: 36, height: 36)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("荆棘兔")
-                        .font(.system(size: 17, weight: .bold, design: .serif))
-                        .tracking(3.4)
-                        .foregroundStyle(Noir.ivory)
-                    Text("NOIR SOCIAL CLUB")
-                        .font(.system(size: 8.5, design: .serif).italic())
-                        .tracking(2.1)
-                        .foregroundStyle(.white.opacity(0.35))
-                }
-            }
-            Spacer()
-            // 铃铛 → 密语 tab（对齐安卓 navigateToTab("messages")；未读纯红点，不带数字）
-            Button { switchTab(2) } label: {
-                ZStack(alignment: .topTrailing) {
-                    ZStack {
-                        Circle()
-                            .fill(.white.opacity(0.05))
-                            .overlay(Circle().stroke(Noir.hairlineGold, lineWidth: 1))
-                        Image(systemName: "bell")
-                            .font(.system(size: 15))
-                            .foregroundStyle(.white.opacity(0.6))
-                    }
-                    .frame(width: 38, height: 38)
-                    if hasUnread {
-                        Circle()
-                            .fill(Color(red: 0xE8/255, green: 0x30/255, blue: 0x4F/255))
-                            .frame(width: 6, height: 6)
-                            .padding(.top, 9)
-                            .padding(.trailing, 9)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 20)
-    }
-
-    // MARK: - 状态行（城市定位 + 时间，对齐安卓 StatusRow）
-
-    private var statusRow: some View {
-        HStack {
-            if let city {
-                HStack(spacing: 2) {
-                    Image(systemName: "location")
-                        .font(.system(size: 9))
-                        .foregroundStyle(Noir.textDim)
-                    Text(city)
-                        .font(.system(size: 9.5))
-                        .tracking(1.4)
-                        .foregroundStyle(Noir.textDim)
-                }
-            } else {
-                Spacer().frame(width: 1)
-            }
-            Spacer()
-            Text(statusTime)
-                .font(.system(size: 9.5, design: .serif))
-                .tracking(1.4)
-                .foregroundStyle(Noir.textDim)
-        }
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
-        .padding(.bottom, 16)
-    }
-
-    private var statusTime: String {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "en_US_POSIX")
-        f.dateFormat = "EEE HH:mm"
-        return f.string(from: Date()).uppercased()
     }
 
     // MARK: - 主视觉 banner（单图 + 定时切换 + 滑动手势；不用 TabView 避免布局坑）
@@ -384,33 +276,12 @@ struct HomeView: View {
         .cornerFrame(Noir.gold.opacity(0.7))
     }
 
-    // MARK: - 滚动播报（静态文案；跑马灯动画经真机验证后再加回，勿直接启用 MarqueeText）
-
-    private static let tickerLines = [
-        "夜蔷 送出「荆棘之心」×1", "绯瞳 发起 古堡烛光暗夜茶会", "银蚀 与 鸦先生 匹配成功",
-        "蜜兔会 释出 3 个鎏金席位", "鸦先生 的黑胶之夜 报名破 30 人", "棘小兔 已陪伴 12,408 个深夜",
-    ]
-
-    private var ticker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            Text(Self.tickerLines.map { "◆ \($0)" }.joined(separator: "　　"))
-                .font(.system(size: 10.5))
-                .tracking(1)
-                .foregroundStyle(Noir.gold.opacity(0.7))
-                .lineLimit(1)
-                .fixedSize()
-                .padding(.vertical, 10)
-        }
-        .background(Color.black.opacity(0.4))
-        .overlay(alignment: .top) { Rectangle().fill(Noir.gold.opacity(0.15)).frame(height: 1) }
-        .overlay(alignment: .bottom) { Rectangle().fill(Noir.gold.opacity(0.15)).frame(height: 1) }
-    }
-
-    // MARK: - 蜜兔会 · 独立奢华入口
+    // MARK: - 蜜兔会 · 独立奢华入口（仅展示，不跳转）
 
     private var mituEntrance: some View {
         let cardW = screenWidth - 40
-        return Button { showVipClub = true } label: {
+        // 2026-11-11 需求：蜜兔会卡片暂不跳转，仅作展示卡（保留完整视觉，去掉点击响应）
+        return ZStack {
             // 文字内容层独占固定卡片框。装饰层全部下沉到 background——
             // background 不参与父视图尺寸协商，从机制上杜绝装饰层撑爆/挤压文字层
             ZStack {
@@ -541,7 +412,6 @@ struct HomeView: View {
                     .allowsHitTesting(false)
             }
         }
-        .buttonStyle(.plain)
         .onAppear {
             // onAppear 里立刻 withAnimation 在视图 attach 时序下经常不生效（流光/呼吸不动的根因），
             // 延迟到布局稳定后再启动循环动画
@@ -828,7 +698,7 @@ struct HomeView: View {
         return c > 999 ? String(format: "%.1fk", Double(c) / 1000) : "\(c)"
     }
 
-    // MARK: - 页脚（点 build 号打开诊断面板）
+    // MARK: - 页脚
 
     private var footer: some View {
         VStack(spacing: 4) {
@@ -844,12 +714,6 @@ struct HomeView: View {
                 .font(.system(size: 9))
                 .tracking(2.7)
                 .foregroundStyle(.white.opacity(0.2))
-            // 调试期版本标识 + 诊断入口
-            Text("build \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?")")
-                .font(.system(size: 8, design: .monospaced))
-                .foregroundStyle(.white.opacity(0.15))
-                .padding(.top, 6)
-                .onTapGesture { showDiagnostics = true }
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)
@@ -898,51 +762,6 @@ private struct SectionTitle: View {
             }
         }
         .padding(.horizontal, 20)
-    }
-}
-
-// MARK: - 滚动播报（无限横向跑马灯）
-
-private struct MarqueeText: View {
-    let text: String
-
-    @State private var textWidth: CGFloat = 0
-    @State private var offset: CGFloat = 0
-
-    var body: some View {
-        HStack(spacing: 0) {
-            line
-            line
-        }
-        .offset(x: offset)
-        .fixedSize()
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .clipped()
-        .onAppear { start() }
-    }
-
-    private var line: some View {
-        Text(text)
-            .font(.system(size: 10.5))
-            .tracking(1)
-            .foregroundStyle(Noir.gold.opacity(0.7))
-            .lineLimit(1)
-            .fixedSize()
-            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: {
-                if textWidth == 0 { textWidth = $0 }
-            }
-    }
-
-    private func start() {
-        guard textWidth > 0 else {
-            // 等宽度测量完成后启动
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { start() }
-            return
-        }
-        offset = 0
-        withAnimation(.linear(duration: Double(textWidth) / 30).repeatForever(autoreverses: false)) {
-            offset = -textWidth
-        }
     }
 }
 

@@ -413,16 +413,18 @@ struct PostDetailView: View {
                 .padding(.top, 12)
             }
 
-            // 时间 + 阅读量
+            // 时间 + 阅读量（2026-11-11 需求：查看数仅本人可见，他人视角不展示）
             HStack(spacing: 10) {
                 Text(post.createTime.map(Self.formatTime) ?? "")
                     .font(.system(size: 11))
                     .foregroundStyle(Noir.textFaint)
-                HStack(spacing: 3) {
-                    Image(systemName: "eye").font(.system(size: 11))
-                    Text(Self.formatCount(post.viewCount ?? 0)).font(.system(size: 11))
+                if post.userId == TokenManager.shared.userId {
+                    HStack(spacing: 3) {
+                        Image(systemName: "eye").font(.system(size: 11))
+                        Text(Self.formatCount(post.viewCount ?? 0)).font(.system(size: 11))
+                    }
+                    .foregroundStyle(Noir.textFaint)
                 }
-                .foregroundStyle(Noir.textFaint)
             }
             .padding(.top, 10)
 

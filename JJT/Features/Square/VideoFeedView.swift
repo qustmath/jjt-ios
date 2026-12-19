@@ -418,9 +418,12 @@ private struct VideoPostPageView: View {
                     Text(" \(loc) · ")
                 }
                 Text(post.createTime.map(PostDetailView.formatTime) ?? "")
-                Text("  ")
-                Image(systemName: "eye").font(.system(size: 10))
-                Text(" \(PostDetailView.formatCount(post.viewCount ?? 0))")
+                // 2026-11-11 需求：沉浸式详情同样只对本人展示查看数
+                if post.userId == TokenManager.shared.userId {
+                    Text("  ")
+                    Image(systemName: "eye").font(.system(size: 10))
+                    Text(" \(PostDetailView.formatCount(post.viewCount ?? 0))")
+                }
             }
             .font(.system(size: 10.5))
             .foregroundStyle(.white.opacity(0.5))
