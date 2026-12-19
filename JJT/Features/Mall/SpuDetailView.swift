@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import WebKit
 
@@ -25,10 +26,9 @@ struct SpuDetailView: View {
                             mediaPager(spu)
                             priceSection(spu)
                             specRow(spu)
-                            if let desc = spu.description, !desc.isEmpty {
+                            if let desc = spu.description, !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                                 detailHtml(desc)
                             }
-                            serviceTags
                         }
                     }
                     bottomBar(spu)
@@ -162,7 +162,7 @@ struct SpuDetailView: View {
     // MARK: - 价格与标题
 
     private func priceSection(_ spu: SpuDetail) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .bottom, spacing: 8) {
                 Text("¥\(fenToYuan(spu.price))")
                     .font(.system(size: 28, weight: .bold))
@@ -189,12 +189,16 @@ struct SpuDetailView: View {
                 .font(.system(size: 19, weight: .bold, design: .serif))
                 .lineSpacing(7)
                 .foregroundStyle(Noir.ivory)
+                .padding(.top, 8)
+            if let intro = spu.introduction, !intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(intro)
+                    .font(.system(size: 12.5))
+                    .lineSpacing(4)
+                    .foregroundStyle(.white.opacity(0.55))
+                    .padding(.top, 6)
+            }
             HStack(spacing: 12) {
                 Text("已售\(spu.salesCount ?? 0)")
-                HStack(spacing: 4) {
-                    Image(systemName: "cart").font(.system(size: 10))
-                    Text("顺丰包邮")
-                }
                 if (spu.productType ?? 0) == 1 {
                     Text("虚拟商品 · 到店核销")
                         .font(.system(size: 9.5))
@@ -208,6 +212,7 @@ struct SpuDetailView: View {
             }
             .font(.system(size: 10.5))
             .foregroundStyle(.white.opacity(0.35))
+            .padding(.top, 8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
@@ -249,31 +254,11 @@ struct SpuDetailView: View {
                 .font(.system(size: 15, weight: .semibold, design: .serif))
                 .foregroundStyle(Noir.ivory)
             HtmlView(html: html)
-                .frame(minHeight: 200)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 20)
         .padding(.top, 20)
-    }
-
-    // MARK: - 服务保障
-
-    private var serviceTags: some View {
-        HStack(spacing: 16) {
-            ForEach(["正品保障", "顺丰包邮", "7天无理由"], id: \.self) { tag in
-                HStack(spacing: 4) {
-                    Image(systemName: "checkmark.shield")
-                        .font(.system(size: 10))
-                        .foregroundStyle(Noir.gold.opacity(0.7))
-                    Text(tag)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.35))
-                }
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 20)
+        .padding(.bottom, 20)
     }
 
     // MARK: - 底部操作栏
@@ -536,29 +521,128 @@ private struct FlowLayout: Layout {
 
 // MARK: - HTML 渲染（WKWebView 包裹）
 
-struct HtmlView: UIViewRepresentable {
+private let detailHtmlCSS = "html,body{margin:0;padding:0;background:transparent;color:#EFE9DD;font-size:13px;line-height:1.6;word-wrap:break-word;} p{margin:0 0 8px 0;} img{max-width:100%;height:auto;} a{color:#E8CF9A;}"
+private let detailHtmlViewport = "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">"
+
+/// 把后台填写的商品详情包成带深色主题样式的完整 HTML（对齐安卓 buildDetailHtml）：
+/// 纯文本转义后用 pre-wrap 保留换行；HTML 片段套完整文档；已有 body 的文档也注入样式。
+func buildDetailHtml(_ html: String) -> String {
+    let trimmed = html.trimmingCharacters(in: .whitespacesAndNewlines)
+    let style = "<style>\(detailHtmlCSS)</style>"
+    if !trimmed.contains("<") {
+        let escaped = trimmed
+            .replacingOccurrences(of: "&", with: "&amp;")
+            .replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: ">", with: "&gt;")
+        return "<!DOCTYPE html><html><head>\(detailHtmlViewport)\(style)</head><body><div style=\"white-space:pre-wrap;\">\(escaped)</div></body></html>"
+    }
+    if trimmed.range(of: "<body", options: .caseInsensitive) == nil {
+        return "<!DOCTYPE html><html><head>\(detailHtmlViewport)\(style)</head><body><div style=\"word-wrap:break-word;\">\(trimmed)</div></body></html>"
+    }
+    if let headClose = trimmed.range(of: "</head\\s*>", options: [.regularExpression, .caseInsensitive]) {
+        return trimmed.replacingCharacters(in: headClose, with: detailHtmlViewport + style + String(trimmed[headClose]))
+    }
+    if let headOpen = trimmed.range(of: "<head[^>]*>", options: [.regularExpression, .caseInsensitive]) {
+        return trimmed.replacingCharacters(in: headOpen, with: String(trimmed[headOpen]) + detailHtmlViewport + style)
+    }
+    if let bodyOpen = trimmed.range(of: "<body[^>]*>", options: [.regularExpression, .caseInsensitive]) {
+        return trimmed.replacingCharacters(in: bodyOpen, with: String(trimmed[bodyOpen]) + detailHtmlViewport + style)
+    }
+    return "<!DOCTYPE html><html><head>\(detailHtmlViewport)\(style)</head><body>\(trimmed)</body></html>"
+}
+
+struct HtmlView: View {
     let html: String
+    @State private var contentHeight: CGFloat = 0
+
+    var body: some View {
+        DetailWebView(html: html, contentHeight: $contentHeight)
+            .frame(maxWidth: .infinity)
+            .frame(height: max(contentHeight, 100))
+    }
+}
+
+private struct DetailWebView: UIViewRepresentable {
+    let html: String
+    @Binding var contentHeight: CGFloat
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
 
     func makeUIView(context: Context) -> WKWebView {
-        let wv = WKWebView()
+        let config = WKWebViewConfiguration()
+        config.userContentController.add(context.coordinator, name: "contentHeight")
+        let wv = WKWebView(frame: .zero, configuration: config)
         wv.isOpaque = false
         wv.backgroundColor = .clear
         wv.scrollView.backgroundColor = .clear
         wv.scrollView.isScrollEnabled = false
+        wv.navigationDelegate = context.coordinator
         return wv
     }
 
     func updateUIView(_ wv: WKWebView, context: Context) {
-        let styled = """
-        <html><head><meta name="viewport" content="width=device-width,initial-scale=1">
-        <style>
-        body { background: transparent; color: rgba(255,255,255,0.7);
-               font: 14px/1.7 -apple-system; margin: 0; }
-        img { max-width: 100% !important; height: auto !important; border-radius: 8px; }
-        a { color: #E8304F; }
-        </style></head><body>\(html)</body></html>
-        """
-        wv.loadHTMLString(styled, baseURL: nil)
+        context.coordinator.parent = self
+        let doc = buildDetailHtml(html)
+        if context.coordinator.loadedHtml != doc {
+            context.coordinator.loadedHtml = doc
+            wv.loadHTMLString(doc, baseURL: nil)
+        }
+    }
+
+    static func dismantleUIView(_ uiView: WKWebView, coordinator: Coordinator) {
+        uiView.configuration.userContentController.removeScriptMessageHandler(forName: "contentHeight")
+        uiView.navigationDelegate = nil
+    }
+
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+        var parent: DetailWebView
+        var loadedHtml: String?
+
+        init(_ parent: DetailWebView) {
+            self.parent = parent
+        }
+
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            let script = """
+            (function() {
+                function report() {
+                    var h = document.body ? Math.ceil(document.body.scrollHeight) : 0;
+                    if (h > 0) { window.webkit.messageHandlers.contentHeight.postMessage(h); }
+                }
+                report();
+                if (window.ResizeObserver && document.body) {
+                    new ResizeObserver(report).observe(document.body);
+                }
+                window.addEventListener('load', report);
+                var imgs = document.images || [];
+                for (var i = 0; i < imgs.length; i++) {
+                    if (!imgs[i].complete) {
+                        imgs[i].addEventListener('load', report);
+                        imgs[i].addEventListener('error', report);
+                    }
+                }
+            })();
+            """
+            webView.evaluateJavaScript(script, completionHandler: nil)
+        }
+
+        func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            guard message.name == "contentHeight" else { return }
+            let height: CGFloat
+            if let n = message.body as? NSNumber {
+                height = CGFloat(truncating: n)
+            } else if let d = message.body as? Double {
+                height = CGFloat(d)
+            } else {
+                return
+            }
+            guard height > 0 else { return }
+            DispatchQueue.main.async {
+                if abs(self.parent.contentHeight - height) > 0.5 {
+                    self.parent.contentHeight = height
+                }
+            }
+        }
     }
 }
 

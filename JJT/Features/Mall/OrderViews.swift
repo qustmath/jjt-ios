@@ -18,6 +18,9 @@ struct OrderItemInfo: Decodable, Identifiable {
     let id: Int64
     let spuId: Int64?
     let spuName: String?
+    // 商品简介 / 文字详情（订单详情补查，老订单也可能为空）
+    let introduction: String?
+    let description: String?
     let skuId: Int64?
     let properties: [SkuProperty]?
     let picUrl: String?
@@ -74,6 +77,8 @@ struct OrderDetail: Decodable {
     let deliveryType: Int?
     let pickUpStoreId: Int64?
     let pickUpVerifyCode: String?
+    // 核销截止时间（毫秒时间戳；普通单为 nil）
+    let verifyDeadline: Int64?
     let receiverName: String?
     let receiverMobile: String?
     let receiverAreaName: String?
@@ -96,7 +101,7 @@ struct OrderDetail: Decodable {
         case id, no, status, createTime, userRemark, payStatus, payOrderId, payTime, payExpireTime
         case totalPrice, discountPrice, deliveryPrice, payPrice
         case logisticsName, logisticsNo, deliveryTime
-        case deliveryType, pickUpStoreId, pickUpVerifyCode
+        case deliveryType, pickUpStoreId, pickUpVerifyCode, verifyDeadline
         case receiverName, receiverMobile, receiverAreaName, receiverDetailAddress
         case rabbitCoinPrice, radishCoinPrice
         case couponPrice, pointPrice, vipPrice, adjustPrice
@@ -125,6 +130,7 @@ struct OrderDetail: Decodable {
         deliveryType = try c.decodeIfPresent(Int.self, forKey: .deliveryType)
         pickUpStoreId = try c.decodeIfPresent(Int64.self, forKey: .pickUpStoreId)
         pickUpVerifyCode = try c.decodeIfPresent(String.self, forKey: .pickUpVerifyCode)
+        verifyDeadline = try c.decodeIfPresent(Int64.self, forKey: .verifyDeadline)
         receiverName = try c.decodeIfPresent(String.self, forKey: .receiverName)
         receiverMobile = try c.decodeIfPresent(String.self, forKey: .receiverMobile)
         receiverAreaName = try c.decodeIfPresent(String.self, forKey: .receiverAreaName)
@@ -160,6 +166,197 @@ func orderStatusText(_ status: Int?) -> String {
     case 40, 60, 61, 62, 63: return "已取消"
     default: return "售后/其他"
     }
+}
+
+// MARK: - 订单商品详情 HTML → 纯文本
+
+private let blockHtmlTags: Set<String> = [
+    "p", "div", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6",
+    "blockquote", "pre", "tr", "table", "thead", "tbody", "tfoot",
+    "section", "article", "header", "footer", "aside", "nav",
+    "figure", "figcaption", "hr", "dt", "dd", "center"
+]
+
+private let htmlNamedEntities: [String: String] = [
+    "amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'", "nbsp": " ",
+    "copy": "©", "reg": "®", "trade": "™", "hellip": "…", "mdash": "—", "ndash": "–",
+    "ldquo": "“", "rdquo": "”", "lsquo": "‘", "rsquo": "’", "middot": "·",
+    "times": "×", "divide": "÷", "yen": "¥", "euro": "€", "pound": "£",
+    "deg": "°", "plusmn": "±", "laquo": "«", "raquo": "»", "bull": "•",
+    "sect": "§", "para": "¶", "micro": "µ", "sup2": "²", "sup3": "³",
+    "frac12": "½", "frac14": "¼", "frac34": "¾", "ensp": " ", "emsp": " "
+]
+
+/// 把商品文字详情 HTML 转为纯文本（对齐安卓 Html.fromHtml(FROM_HTML_MODE_LEGACY).toString().trim()）：
+/// 解码 HTML 实体、块级标签与 <br> 转成换行、保留原有换行并清理空白。
+func htmlToPlainText(_ html: String) -> String {
+    var output = ""
+    var idx = html.startIndex
+    let end = html.endIndex
+
+    func appendBlockBreak() {
+        while let last = output.last, last == " " || last == "\t" {
+            output.removeLast()
+        }
+        if !output.isEmpty, output.last != "\n" {
+            output.append("\n")
+        }
+    }
+
+    while idx < end {
+        let ch = html[idx]
+        if ch == "<" {
+            if html[idx...].hasPrefix("<!--") {
+                let contentStart = html.index(idx, offsetBy: 4)
+                if let close = html.range(of: "-->", range: contentStart..<end) {
+                    idx = close.upperBound
+                } else {
+                    idx = end
+                }
+                continue
+            }
+            var scan = html.index(after: idx)
+            var quote: Character?
+            var tagEnd: String.Index?
+            while scan < end {
+                let c = html[scan]
+                if let q = quote {
+                    if c == q { quote = nil }
+                } else if c == "\"" || c == "'" {
+                    quote = c
+                } else if c == ">" {
+                    tagEnd = scan
+                    break
+                }
+                scan = html.index(after: scan)
+            }
+            guard let closeIdx = tagEnd else {
+                output.append("<")
+                idx = html.index(after: idx)
+                continue
+            }
+            let inner = html[html.index(after: idx)..<closeIdx]
+            let afterOpen = inner.drop(while: { $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" })
+            if afterOpen.first == "!" || afterOpen.first == "?" {
+                idx = html.index(after: closeIdx)
+                continue
+            }
+            var isClosing = false
+            var body = afterOpen
+            if body.first == "/" {
+                isClosing = true
+                body = body.dropFirst().drop(while: { $0 == " " || $0 == "\t" || $0 == "\n" || $0 == "\r" })
+            }
+            guard let first = body.first, isAsciiLetter(first) else {
+                // 不是合法标签（如正文里的 "1 < 2 > 0"），原样保留
+                output.append(contentsOf: html[idx...closeIdx])
+                idx = html.index(after: closeIdx)
+                continue
+            }
+            let name = String(body.prefix(while: { isAsciiTagNameChar($0) })).lowercased()
+            if name == "script" || name == "style" {
+                if !isClosing {
+                    let searchStart = html.index(after: closeIdx)
+                    if let closeRange = html.range(of: "</\(name)", options: .caseInsensitive, range: searchStart..<end),
+                       let gt = html[closeRange.upperBound...].firstIndex(of: ">") {
+                        idx = html.index(after: gt)
+                        continue
+                    }
+                    idx = end
+                    continue
+                }
+                idx = html.index(after: closeIdx)
+                continue
+            }
+            if name == "br" {
+                output.append("\n")
+            } else if blockHtmlTags.contains(name) {
+                appendBlockBreak()
+            }
+            idx = html.index(after: closeIdx)
+            continue
+        }
+        if ch == "&" {
+            var scan = html.index(after: idx)
+            var semi: String.Index?
+            var steps = 0
+            while scan < end, steps < 12 {
+                let c = html[scan]
+                if c == ";" { semi = scan; break }
+                if c == " " || c == "\n" || c == "\r" || c == "\t" || c == "<" || c == "&" { break }
+                scan = html.index(after: scan)
+                steps += 1
+            }
+            if let semi {
+                let entity = String(html[html.index(after: idx)..<semi])
+                if let decoded = decodeHtmlEntity(entity) {
+                    output += decoded
+                    idx = html.index(after: semi)
+                    continue
+                }
+            }
+            output.append("&")
+            idx = html.index(after: idx)
+            continue
+        }
+        output.append(ch)
+        idx = html.index(after: idx)
+    }
+
+    var text = output
+        .replacingOccurrences(of: "\r\n", with: "\n")
+        .replacingOccurrences(of: "\r", with: "\n")
+        .components(separatedBy: "\n")
+        .map { cleanHtmlLine($0) }
+        .joined(separator: "\n")
+    while text.contains("\n\n\n") {
+        text = text.replacingOccurrences(of: "\n\n\n", with: "\n\n")
+    }
+    return text.trimmingCharacters(in: .whitespacesAndNewlines)
+}
+
+private func cleanHtmlLine(_ line: String) -> String {
+    var result = ""
+    var pendingSpace = false
+    for ch in line {
+        if ch == " " || ch == "\t" || ch == "\u{00A0}" {
+            if !result.isEmpty { pendingSpace = true }
+        } else {
+            if pendingSpace {
+                result.append(" ")
+                pendingSpace = false
+            }
+            result.append(ch)
+        }
+    }
+    return result
+}
+
+private func decodeHtmlEntity(_ entity: String) -> String? {
+    guard !entity.isEmpty else { return nil }
+    if entity.hasPrefix("#") {
+        var digits = String(entity.dropFirst())
+        var radix = 10
+        if digits.hasPrefix("x") || digits.hasPrefix("X") {
+            digits = String(digits.dropFirst())
+            radix = 16
+        }
+        guard let value = UInt32(digits, radix: radix), let scalar = Unicode.Scalar(value) else { return nil }
+        return String(scalar)
+    }
+    return htmlNamedEntities[entity.lowercased()]
+}
+
+private func isAsciiLetter(_ ch: Character) -> Bool {
+    guard let scalar = String(ch).unicodeScalars.first else { return false }
+    let v = scalar.value
+    return (v >= 65 && v <= 90) || (v >= 97 && v <= 122)
+}
+
+private func isAsciiTagNameChar(_ ch: Character) -> Bool {
+    guard let scalar = String(ch).unicodeScalars.first else { return false }
+    let v = scalar.value
+    return (v >= 65 && v <= 90) || (v >= 97 && v <= 122) || (v >= 48 && v <= 57)
 }
 
 enum OrderAPI {
@@ -423,6 +620,12 @@ struct OrderDetailView: View {
                 .padding(.bottom, 12)
 
                 if let o = vm.order {
+                    let productDetails: [(item: OrderItemInfo, text: String)] = (o.items ?? []).compactMap { item -> (item: OrderItemInfo, text: String)? in
+                        guard let desc = item.description, !desc.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+                        let text = htmlToPlainText(desc)
+                        guard !text.isEmpty else { return nil }
+                        return (item: item, text: text)
+                    }
                     ScrollView {
                         VStack(spacing: 14) {
                             // 状态
@@ -454,7 +657,7 @@ struct OrderDetailView: View {
 
                             // 自提核销码（到店出示；deliveryType==2 且服务端已发码）
                             if o.deliveryType == 2, let code = o.pickUpVerifyCode, !code.isEmpty {
-                                PickUpVerifyCodeCard(code: code, store: vm.pickUpStore)
+                                PickUpVerifyCodeCard(code: code, store: vm.pickUpStore, verifyDeadline: o.verifyDeadline)
                             }
 
                             // 商品
@@ -480,6 +683,12 @@ struct OrderDetailView: View {
                                                     .font(.system(size: 10))
                                                     .foregroundStyle(.white.opacity(0.4))
                                             }
+                                            if let intro = item.introduction, !intro.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                                                Text("简介：\(intro)")
+                                                    .font(.system(size: 11.5))
+                                                    .lineSpacing(2)
+                                                    .foregroundStyle(.white.opacity(0.55))
+                                            }
                                         }
                                         Spacer()
                                         VStack(alignment: .trailing, spacing: 2) {
@@ -494,6 +703,31 @@ struct OrderDetailView: View {
                                 }
                             }
                             .cardStyle()
+
+                            // 商品详情（文字，空则不显示；多商品时带商品名小标题）
+                            if !productDetails.isEmpty {
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("商品详情")
+                                        .font(.system(size: 13, weight: .bold))
+                                        .foregroundStyle(Noir.ivory)
+                                    ForEach(productDetails.indices, id: \.self) { idx in
+                                        let detail = productDetails[idx]
+                                        VStack(alignment: .leading, spacing: 4) {
+                                            if productDetails.count > 1 {
+                                                Text(detail.item.spuName ?? "商品")
+                                                    .font(.system(size: 12, weight: .medium))
+                                                    .foregroundStyle(Noir.ivory)
+                                            }
+                                            Text(detail.text)
+                                                .font(.system(size: 12.5))
+                                                .lineSpacing(4)
+                                                .foregroundStyle(.white.opacity(0.72))
+                                        }
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .cardStyle()
+                            }
 
                             // 物流
                             if let no = o.logisticsNo, !no.isEmpty {
@@ -669,6 +903,7 @@ private struct PickUpVerifyCodeCard: View {
 
     let code: String
     let store: PickUpStore?
+    let verifyDeadline: Int64?
 
     /// 核销码数字按 4 位分组展示：40964096 → 4096 4096
     private var formattedCode: String {
@@ -720,9 +955,17 @@ private struct PickUpVerifyCodeCard: View {
                     .foregroundStyle(.white.opacity(0.4))
                     .frame(width: 160, height: 160)
             }
-            Text("到店出示此码核销")
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.4))
+            VStack(spacing: 4) {
+                Text("到店出示此码核销")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.4))
+                if let verifyDeadline {
+                    Text("有效期：\(formatDeadlineDate(verifyDeadline))之前使用有效")
+                        .font(.system(size: 12))
+                        .lineSpacing(3)
+                        .foregroundStyle(Noir.goldLight)
+                }
+            }
 
             if let store {
                 Rectangle().fill(Color.white.opacity(0.06)).frame(height: 1).padding(.vertical, 2)
@@ -762,6 +1005,16 @@ private struct PickUpVerifyCodeCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .overlay(RoundedRectangle(cornerRadius: 20).stroke(Noir.gold.opacity(0.3), lineWidth: 1))
     }
+}
+
+/// 核销截止日期文案：yyyy年M月d日（本地时区；每次新建 formatter，保证线程/主线程安全）
+func formatDeadlineDate(_ timeMs: Int64) -> String {
+    let formatter = DateFormatter()
+    formatter.locale = Locale(identifier: "zh_CN")
+    formatter.calendar = Calendar(identifier: .gregorian)
+    formatter.timeZone = TimeZone.current
+    formatter.dateFormat = "yyyy年M月d日"
+    return formatter.string(from: Date(timeIntervalSince1970: TimeInterval(timeMs) / 1000))
 }
 
 @MainActor
