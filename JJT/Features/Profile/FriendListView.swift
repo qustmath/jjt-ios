@@ -62,7 +62,7 @@ struct FriendListView: View {
         .fullScreenCover(isPresented: Binding(
             get: { peerProfileId != nil },
             set: { if !$0 { peerProfileId = nil } }
-        )) {
+        ), onDismiss: { vm.load() }) {
             if let id = peerProfileId {
                 UserProfileView(userId: id)
             }
@@ -182,26 +182,47 @@ struct FriendListView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            if relation == nil {
-                Button {
-                    if let pending {
-                        vm.showAcceptDialog(pending)
-                    } else {
-                        vm.showInviteDialog(friend)
+            HStack(spacing: 6) {
+                // 星标圈友（状态与圈友通讯录/聊天信息页共用后端 starred）
+                Button { vm.toggleStar(friend) } label: {
+                    Group {
+                        if vm.starringIds.contains(friend.userId) {
+                            ProgressView()
+                                .tint(Noir.gold)
+                                .scaleEffect(0.6)
+                        } else {
+                            Image(systemName: friend.starred == true ? "star.fill" : "star")
+                                .font(.system(size: 14))
+                                .foregroundStyle(friend.starred == true ? Noir.goldLight : Color.white.opacity(0.35))
+                        }
                     }
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "heart")
-                            .font(.system(size: 12))
-                        Text(pending != nil ? "回应" : "亲密")
-                            .font(.system(size: 11, weight: .medium))
-                    }
-                    .foregroundStyle(pending != nil ? Noir.crimsonHot : Noir.goldLight)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .overlay(Capsule().stroke(pending != nil ? Noir.hairlineRed : Noir.hairlineGold, lineWidth: 1))
+                    .frame(width: 28, height: 28)
+                    .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel(friend.starred == true ? "取消星标圈友" : "星标圈友")
+
+                if relation == nil {
+                    Button {
+                        if let pending {
+                            vm.showAcceptDialog(pending)
+                        } else {
+                            vm.showInviteDialog(friend)
+                        }
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "heart")
+                                .font(.system(size: 12))
+                            Text(pending != nil ? "回应" : "亲密")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(pending != nil ? Noir.crimsonHot : Noir.goldLight)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .overlay(Capsule().stroke(pending != nil ? Noir.hairlineRed : Noir.hairlineGold, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
         }
         .padding(.horizontal, 12)
@@ -239,6 +260,7 @@ final class FriendListViewModel: ObservableObject {
     @Published var isLoading = false
     @Published var error: String?
     @Published var dialogKind: DialogKind?
+    @Published var starringIds: Set<Int64> = []
 
     var dialogTitle: String {
         switch dialogKind {
@@ -291,6 +313,24 @@ final class FriendListViewModel: ObservableObject {
                     _ = try await FollowAPI.intimateAccept(peerUserId: rel.peerUserId, role: role)
                 }
                 load()
+            } catch {
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// 星标/取消星标（回写服务端并同步本地 starred，对齐安卓 FollowApi.star）
+    func toggleStar(_ friend: FollowUser) {
+        guard !starringIds.contains(friend.userId) else { return }
+        starringIds = starringIds.union([friend.userId])
+        let target = !(friend.starred == true)
+        Task {
+            defer { self.starringIds = self.starringIds.subtracting([friend.userId]) }
+            do {
+                _ = try await FollowAPI.star(userId: friend.userId, starred: target)
+                if let idx = self.friends.firstIndex(where: { $0.userId == friend.userId }) {
+                    self.friends[idx].starred = target
+                }
             } catch {
                 self.error = error.localizedDescription
             }

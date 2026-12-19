@@ -15,6 +15,8 @@ struct ConversationListView: View {
     @State private var showGroupHall = false
     /// 系统消息页入口（票 02；票 08 消息首页重写后由 4 卡「系统消息」承接）
     @State private var showNotifications = false
+    /// 圈友通讯录入口（票 05；票 08 消息首页重写后替换为右上角圈友入口）
+    @State private var showContacts = false
 
     /// 跳转目标（fullScreenCover 用 Binding 呈现）
     struct ChatTarget {
@@ -44,6 +46,21 @@ struct ConversationListView: View {
                             Image(systemName: "bell")
                                 .font(.system(size: 12, weight: .medium))
                             Text("系统消息")
+                                .font(.system(size: 11, weight: .medium))
+                        }
+                        .foregroundStyle(Noir.goldLight)
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.05))
+                        .clipShape(Capsule())
+                        .overlay(Capsule().stroke(Noir.hairlineGold, lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+                    Button { showContacts = true } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "person.2")
+                                .font(.system(size: 12, weight: .medium))
+                            Text("圈友")
                                 .font(.system(size: 11, weight: .medium))
                         }
                         .foregroundStyle(Noir.goldLight)
@@ -103,6 +120,9 @@ struct ConversationListView: View {
         }
         .fullScreenCover(isPresented: $showNotifications, onDismiss: { Task { await vm.load() } }) {
             NotificationScreen()
+        }
+        .fullScreenCover(isPresented: $showContacts) {
+            ContactsView()
         }
         // 已解散群提示
         .alert("群已解散", isPresented: Binding(

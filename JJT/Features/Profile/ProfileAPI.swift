@@ -35,15 +35,18 @@ struct FollowUser: Decodable, Identifiable {
     let vipLevel: String?
     let vipLevelColor: String?
     let levelInTier: Int?
-    /// 星标圈友（通讯录置顶；聊天信息页「星标圈友」开关读取）
-    let starred: Bool?
+    /// 星标圈友（通讯录置顶；聊天信息页「星标圈友」开关 / 通讯录本地切换需可变）
+    var starred: Bool?
+    /// 「荆棘之火」连续互动天数（0=未点亮；已按 48h 宽限折算，对齐安卓 FollowUser.continuousDays）
+    let continuousDays: Int?
 
     var id: Int64 { userId }
 
     // createTime 是 LocalDateTime → 后端序列化为毫秒时间戳数字，需宽容解码（与红包同款）
     private enum CodingKeys: String, CodingKey {
         case userId, nickname, avatar, mark, isMutual, createTime
-        case avatarFrame, avatarFrameScale, vipLevel, vipLevelColor, levelInTier, starred
+        case avatarFrame, avatarFrameScale, vipLevel, vipLevelColor, levelInTier
+        case starred, continuousDays
     }
 
     init(from decoder: Decoder) throws {
@@ -60,6 +63,7 @@ struct FollowUser: Decodable, Identifiable {
         vipLevelColor = try c.decodeIfPresent(String.self, forKey: .vipLevelColor)
         levelInTier = try c.decodeIfPresent(Int.self, forKey: .levelInTier)
         starred = try c.decodeIfPresent(Bool.self, forKey: .starred)
+        continuousDays = try c.decodeIfPresent(Int.self, forKey: .continuousDays)
     }
 }
 
