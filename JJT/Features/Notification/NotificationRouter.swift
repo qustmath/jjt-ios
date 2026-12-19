@@ -122,7 +122,7 @@ enum NotificationRouter {
     private static func openGroupEvent(_ item: NotificationItem) async -> NotificationDestination {
         guard let id = item.bizId else { return byJumpTarget(item) }
         do {
-            _ = try await GroupEventAPI.detail(id: id)
+            _ = try await GroupEventAPI.v2Detail(id: id)
             return .groupEvent(eventId: id)
         } catch {
             return byJumpTarget(item)
@@ -262,7 +262,7 @@ enum NotificationRouter {
         case "group-event":
             if segments.count >= 2, let id = Int64(segments[1]) {
                 do {
-                    _ = try await GroupEventAPI.detail(id: id)
+                    _ = try await GroupEventAPI.v2Detail(id: id)
                     return .groupEvent(eventId: id)
                 } catch {
                     return fallback(fallbackItem)

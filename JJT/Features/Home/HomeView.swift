@@ -732,6 +732,9 @@ struct HomeView: View {
                         }
                         .frame(width: 56, alignment: .leading)
                         VStack(alignment: .leading, spacing: 4) {
+                            if event.mode == 1 {
+                                PatronBadgeView(compact: true)
+                            }
                             Text(event.title ?? "")
                                 .font(.system(size: 15, weight: .semibold, design: .serif))
                                 .foregroundStyle(Noir.ivory)

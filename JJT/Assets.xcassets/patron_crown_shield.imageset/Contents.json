@@ -1,0 +1,15 @@
+{
+  "images" : [
+    {
+      "filename" : "patron_crown_shield.svg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  },
+  "properties" : {
+    "preserves-vector-representation" : true
+  }
+}

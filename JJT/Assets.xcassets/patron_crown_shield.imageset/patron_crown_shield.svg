@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="gold" x1="80" y1="60" x2="430" y2="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#8A6428"/>
+      <stop offset="0.28" stop-color="#F6DFA8"/>
+      <stop offset="0.5" stop-color="#FFE9B8"/>
+      <stop offset="0.72" stop-color="#C9A45C"/>
+      <stop offset="1" stop-color="#6B4A1E"/>
+    </linearGradient>
+    <linearGradient id="goldSoft" x1="130" y1="150" x2="380" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FFE7A4"/>
+      <stop offset="0.55" stop-color="#C9A45C"/>
+      <stop offset="1" stop-color="#7A5724"/>
+    </linearGradient>
+    <linearGradient id="dark" x1="120" y1="80" x2="390" y2="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#241A1E"/>
+      <stop offset="0.55" stop-color="#120D11"/>
+      <stop offset="1" stop-color="#070507"/>
+    </linearGradient>
+    <radialGradient id="jewel" cx="0.4" cy="0.3" r="0.8">
+      <stop offset="0" stop-color="#FFFFFF"/>
+      <stop offset="0.5" stop-color="#DCEBFF"/>
+      <stop offset="1" stop-color="#8AA2C8"/>
+    </radialGradient>
+  </defs>
+  <!-- shield -->
+  <path d="M256 28 L452 108 L452 300 C452 390 360 462 256 492 C152 462 60 390 60 300 L60 108 Z" fill="url(#gold)" stroke="#5A3D18" stroke-width="6"/>
+  <path d="M256 62 L422 130 L422 296 C422 374 342 434 256 460 C170 434 90 374 90 296 L90 130 Z" fill="url(#dark)" stroke="#F3D9A0" stroke-width="4"/>
+  <path d="M256 84 L402 145 L402 292 C402 360 332 414 256 438 C180 414 110 360 110 292 L110 145 Z" stroke="#C9A45C" stroke-opacity="0.55" stroke-width="2"/>
+  <!-- crown -->
+  <path d="M158 306 L132 194 L200 242 L256 154 L312 242 L380 194 L354 306 Z" fill="url(#goldSoft)" stroke="#5A3D18" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M166 310 C184 270 218 252 256 252 C294 252 328 270 346 310 Z" fill="url(#gold)" stroke="#5A3D18" stroke-width="5"/>
+  <path d="M196 292 Q256 270 316 292" stroke="#FFE9B8" stroke-opacity="0.7" stroke-width="4" stroke-linecap="round"/>
+  <rect x="146" y="306" width="220" height="54" rx="16" fill="url(#gold)" stroke="#5A3D18" stroke-width="5"/>
+  <path d="M166 326 H346 M166 342 H346" stroke="#6B4A1E" stroke-opacity="0.55" stroke-width="3"/>
+  <circle cx="132" cy="194" r="16" fill="url(#gold)" stroke="#5A3D18" stroke-width="4"/>
+  <circle cx="256" cy="154" r="19" fill="url(#gold)" stroke="#5A3D18" stroke-width="4"/>
+  <circle cx="380" cy="194" r="16" fill="url(#gold)" stroke="#5A3D18" stroke-width="4"/>
+  <circle cx="256" cy="154" r="9" fill="url(#jewel)"/>
+  <circle cx="202" cy="334" r="8" fill="url(#jewel)"/>
+  <circle cx="256" cy="334" r="10" fill="url(#jewel)"/>
+  <circle cx="310" cy="334" r="8" fill="url(#jewel)"/>
+  <!-- ribbon -->
+  <path d="M172 386 C216 402 296 402 340 386 L328 414 C290 428 222 428 184 414 Z" fill="url(#goldSoft)" stroke="#5A3D18" stroke-width="4"/>
+  <!-- sparkles -->
+  <path d="M118 244 l5 14 14 5 -14 5 -5 14 -5 -14 -14 -5 14 -5 z" fill="#FFE7A4"/>
+  <path d="M394 262 l4 11 11 4 -11 4 -4 11 -4 -11 -11 -4 11 -4 z" fill="#FFE7A4"/>
+  <path d="M150 416 l4 10 10 4 -10 4 -4 10 -4 -10 -10 -4 10 -4 z" fill="#FFD578"/>
+  <path d="M372 402 l3 8 8 3 -8 3 -3 8 -3 -8 -8 -3 8 -3 z" fill="#FFD578"/>
+  <circle cx="140" cy="168" r="3" fill="#FFF6C8"/>
+  <circle cx="370" cy="152" r="3" fill="#FFF6C8"/>
+  <circle cx="256" cy="100" r="4" fill="#FFF6C8"/>
+</svg>

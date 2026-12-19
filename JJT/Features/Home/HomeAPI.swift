@@ -77,6 +77,29 @@ struct GroupEventInfo: Decodable, Identifiable {
     let allowQuit: Int?
     /// 组局小群 imGroupId（消息首页把该群会话归到「组局」卡而非「群聊」）
     let imGroupIdStr: String?
+    let imGroupName: String?
+    let imGroupAvatar: String?
+    let isInGroup: Bool?
+    /// 已报名成员头像（前 5 个，卡片头像叠层）
+    let memberAvatars: [String]?
+    // ===== 组局 V2（对齐安卓 GroupEventInfo / 后端 AppGroupEventRespVO） =====
+    /// 0-legacy 1-金主局 2-AA众筹局；nil=旧接口未下发
+    let mode: Int?
+    /// 审核状态 0待审 1通过 2拒绝 3草稿
+    let auditStatus: Int?
+    let recruitDeadline: String?
+    let depositRatio: Int?
+    let approvalMode: Int?
+    let remark: String?
+    let endedReason: Int?
+    /// 套餐总额（兔币）
+    let totalAmount: Int?
+    /// 已付现金（兔币）
+    let paidAmount: Int?
+    /// 券抵扣（兔币）
+    let deductedAmount: Int?
+    /// 组局订单状态 0待付 1已付清 2已核销 3退款中 4已退款
+    let orderStatus: Int?
 }
 
 /// 通用分页壳
@@ -99,8 +122,8 @@ enum HomeAPI {
         try await APIClient.shared.get("app-api/social/post/list", query: ["pageNo": "1", "pageSize": "10", "tab": "newest"])
     }
 
-    /// 热门组局
+    /// 首页组局日程：对齐安卓 HomeViewModel.hallV2(pageNo=1, pageSize=4)
     static func hotGroupEvents() async throws -> PageResult<GroupEventInfo> {
-        try await APIClient.shared.get("app-api/social/group-event/list", query: ["pageNo": "1", "pageSize": "4", "tab": "hot"])
+        try await APIClient.shared.get("app-api/social/group-event/v2/hall", query: ["pageNo": "1", "pageSize": "4"])
     }
 }

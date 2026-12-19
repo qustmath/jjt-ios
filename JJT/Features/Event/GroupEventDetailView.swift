@@ -561,7 +561,7 @@ final class GroupEventDetailViewModel: ObservableObject {
         Task {
             defer { isLoading = false }
             do {
-                detail = try await GroupEventAPI.detail(id: id)
+                detail = try await GroupEventAPI.v2Detail(id: id)
             } catch {
                 self.error = error.localizedDescription
             }

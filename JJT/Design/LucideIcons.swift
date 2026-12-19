@@ -77,3 +77,21 @@ struct LucideCheckCheckShape: Shape {
         return path
     }
 }
+
+/// 资产目录 SVG 版 lucide 线性图标（路径逐字取自 Android `res/drawable/ic_lucide_*.xml`，
+/// 24×24 viewBox / strokeWidth 2 / round cap & join；以 template 渲染，颜色由调用方 tint）。
+struct LucideIcon: View {
+
+    let name: String
+    var size: CGFloat = 14
+    var color: Color = .white
+
+    var body: some View {
+        Image(name)
+            .renderingMode(.template)
+            .resizable()
+            .scaledToFit()
+            .frame(width: size, height: size)
+            .foregroundStyle(color)
+    }
+}

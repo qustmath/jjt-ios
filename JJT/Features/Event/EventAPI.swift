@@ -91,6 +91,12 @@ struct PublishEventReq: Encodable { let id: Int64 }
 struct JoinGroupEventReq: Encodable { let id: Int64; let participantCount: Int }
 struct BindGroupReq: Encodable { let eventId: Int64; let imGroupId: Int64 }
 
+// MARK: - 组局 V2 请求模型
+struct GroupEventV2RetryPayReq: Encodable {
+    let id: Int64
+    let payPassword: String?
+}
+
 // MARK: - 群组（组局沟通群用，完整群功能在密语阶段补齐）
 
 struct GroupInfo: Decodable, Identifiable {
@@ -342,6 +348,7 @@ struct GroupMember: Decodable, Identifiable {
 
 enum GroupEventAPI {
 
+    /// legacy 列表（旧链路已退出主链路，保留方法对齐安卓 GroupEventApi）
     static func list(pageNo: Int = 1, pageSize: Int = 20, tab: String = "hot") async throws -> PageResult<GroupEventInfo> {
         try await APIClient.shared.get("app-api/social/group-event/list", query: [
             "pageNo": String(pageNo), "pageSize": String(pageSize), "tab": tab
@@ -353,6 +360,33 @@ enum GroupEventAPI {
         try await APIClient.shared.get("app-api/social/group-event/v2/list", query: [
             "tab": tab, "pageNo": String(pageNo), "pageSize": String(pageSize)
         ])
+    }
+
+    /// 组局大厅（V2）：审核通过 + 群就绪 + 订单付清 + 未过期；我参与的置顶
+    static func v2Hall(pageNo: Int = 1, pageSize: Int = 50) async throws -> PageResult<GroupEventInfo> {
+        try await APIClient.shared.get("app-api/social/group-event/v2/hall", query: [
+            "pageNo": String(pageNo), "pageSize": String(pageSize)
+        ])
+    }
+
+    /// 组局历史（V2）：scope=mine 我参与过的 / all 往期组局
+    static func v2History(scope: String = "all", pageNo: Int = 1, pageSize: Int = 20) async throws -> PageResult<GroupEventInfo> {
+        try await APIClient.shared.get("app-api/social/group-event/v2/history", query: [
+            "scope": scope, "pageNo": String(pageNo), "pageSize": String(pageSize)
+        ])
+    }
+
+    /// 组局详情（V2；legacy 由服务端委托旧详情只读返回）
+    static func v2Detail(id: Int64) async throws -> GroupEventDetailInfo {
+        try await APIClient.shared.get("app-api/social/group-event/v2/detail", query: ["id": String(id)])
+    }
+
+    /// 支付失败/超时后同键同金额重试（现金应付为 0 时可不传支付密码）
+    static func v2RetryPay(id: Int64, payPassword: String?) async throws -> Bool {
+        try await APIClient.shared.post(
+            "app-api/social/group-event/v2/retry-pay",
+            body: GroupEventV2RetryPayReq(id: id, payPassword: payPassword)
+        )
     }
 
     static func detail(id: Int64) async throws -> GroupEventDetailInfo {
