@@ -4,6 +4,7 @@ import SwiftUI
 /// 流程（均需短信验证，scene=6 强制发至绑定手机号）：
 ///  - 设置：短信验证码 → 新密码 → 确认新密码
 ///  - 修改：原密码 → 短信验证码 → 新密码 → 确认新密码
+///  - 已设置时可从「忘记支付密码？」进入实名二要素 + 短信找回流程
 struct PayPasswordSettingsView: View {
 
     var onBack: (() -> Void)? = nil
@@ -15,6 +16,8 @@ struct PayPasswordSettingsView: View {
     @State private var smsCode = ""
     @State private var newPwd = ""
     @State private var confirmPwd = ""
+    @State private var showReset = false
+    @State private var resetSucceeded = false
 
     private var canSubmit: Bool {
         let baseOK = smsCode.count >= 4 && newPwd.count == 6 && newPwd == confirmPwd
@@ -89,6 +92,24 @@ struct PayPasswordSettingsView: View {
                             .buttonStyle(.plain)
                             .disabled(!canSubmit || vm.submitting)
                             .padding(.top, 8)
+
+                            if vm.hasPayPassword {
+                                Button {
+                                    showReset = true
+                                } label: {
+                                    Text("忘记支付密码？")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Noir.gold.opacity(0.85))
+                                        .padding(.horizontal, 16)
+                                        .padding(.vertical, 8)
+                                        .contentShape(Capsule())
+                                }
+                                .buttonStyle(.plain)
+                                .disabled(vm.submitting)
+                                .opacity(vm.submitting ? 0.4 : 1)
+                                .accessibilityLabel("找回支付密码")
+                                .padding(.top, 2)
+                            }
                         }
                         .padding(.horizontal, 20)
                         .padding(.top, 16)
@@ -104,6 +125,9 @@ struct PayPasswordSettingsView: View {
                 if let onBack { onBack() } else { dismiss() }
             }
         }
+        .fullScreenCover(isPresented: $showReset, onDismiss: { handleResetDismiss() }) {
+            PayPasswordResetView(onResetSuccess: { resetSucceeded = true })
+        }
         .alert("提示", isPresented: Binding(
             get: { vm.error != nil },
             set: { if !$0 { vm.clearError() } }
@@ -112,6 +136,17 @@ struct PayPasswordSettingsView: View {
         } message: {
             Text(vm.error ?? "")
         }
+    }
+
+    /// 找回成功返回后失效旧「修改支付密码」流程状态（旧密码/验证码/倒计时均已过期）
+    private func handleResetDismiss() {
+        guard resetSucceeded else { return }
+        resetSucceeded = false
+        oldPwd = ""
+        smsCode = ""
+        newPwd = ""
+        confirmPwd = ""
+        vm.invalidateAfterReset()
     }
 
     private var topBar: some View {
@@ -241,4 +276,16 @@ final class PayPasswordSettingsViewModel: ObservableObject {
     }
 
     func clearError() { error = nil }
+
+    /// 找回支付密码成功后失效旧流程状态
+    func invalidateAfterReset() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        countdown = 0
+        smsSending = false
+        submitting = false
+        error = nil
+        done = false
+        load()
+    }
 }

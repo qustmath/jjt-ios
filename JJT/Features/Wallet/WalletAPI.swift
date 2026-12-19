@@ -298,6 +298,20 @@ struct PayPasswordUpdateReq: Encodable {
     let smsCode: String
 }
 
+/// 找回支付密码：实名身份预校验（第一步，不消费短信验证码）
+struct PayPasswordRealnameCheckReq: Encodable {
+    let realName: String
+    let idCard: String
+}
+
+/// 找回支付密码：新密码 + 短信验证码 + 实名二要素（姓名/身份证须与实名认证一致）
+struct PayPasswordResetReq: Encodable {
+    let newPassword: String
+    let smsCode: String
+    let realName: String
+    let idCard: String
+}
+
 /// scene 固定 6（MEMBER_PAY_PASSWORD）；mobile 传占位即可，后端强制取绑定手机号
 struct PayPasswordSmsSendReq: Encodable {
     let mobile: String
@@ -317,8 +331,23 @@ enum PayPasswordAPI {
         try await APIClient.shared.post("app-api/member/pay-password/update", body: PayPasswordUpdateReq(oldPassword: old, newPassword: new, smsCode: smsCode))
     }
 
-    static func sendSmsCode() async throws -> Bool {
-        try await APIClient.shared.post("app-api/member/auth/send-sms-code", body: PayPasswordSmsSendReq(mobile: "13800000000", scene: 6))
+    /// 找回支付密码 - 实名身份预校验（第一步，不消费短信验证码）
+    static func checkResetRealname(realName: String, idCard: String) async throws -> Bool {
+        try await APIClient.shared.post("app-api/member/pay-password/reset/realname-check",
+                                        body: PayPasswordRealnameCheckReq(realName: realName, idCard: idCard))
+    }
+
+    /// 找回支付密码（忘记原密码：短信验证码 + 姓名 + 身份证号 双重验证）
+    static func reset(newPassword: String, smsCode: String, realName: String, idCard: String) async throws -> Bool {
+        try await APIClient.shared.post("app-api/member/pay-password/reset",
+                                        body: PayPasswordResetReq(newPassword: newPassword, smsCode: smsCode,
+                                                                 realName: realName, idCard: idCard))
+    }
+
+    static func sendSmsCode(mobile: String = "13800000000") async throws -> Bool {
+        let trimmed = mobile.trimmingCharacters(in: .whitespacesAndNewlines)
+        return try await APIClient.shared.post("app-api/member/auth/send-sms-code",
+                                               body: PayPasswordSmsSendReq(mobile: trimmed.isEmpty ? "13800000000" : trimmed, scene: 6))
     }
 }
 
