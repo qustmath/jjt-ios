@@ -2,10 +2,11 @@ import SwiftUI
 import PhotosUI
 import UIKit
 
-/// 完善资料流程（登录/注册成功后门禁进入；票 29 实现骨架 + 01–03，04–08 由票 30 接入）
+/// 完善资料流程（登录/注册成功后门禁进入；完整 01–08 共 8 步）
 ///
 /// 入口只由 AppState 在登录成功时刻触发；已登录冷启动不进入。
-/// 01–03 必填（无跳过）；每页「下一步」PUT 本页字段，成功才前进；step 0 返回二次确认退出。
+/// 01–03 必填（无跳过）；04–08 可跳过（「以后再说」只前进不保存，08 跳过即结束流程）；
+/// 每页「下一步」PUT 本页字段，成功才前进；step 0 返回二次确认退出。
 struct ProfileSetupView: View {
     let onDone: () -> Void
     let onExit: () -> Void
@@ -97,6 +98,16 @@ struct ProfileSetupView: View {
             HiddenStepView(vm: vm, onBack: handleBack)
         case .avatar:
             AvatarStepView(vm: vm, onBack: handleBack)
+        case .roles:
+            RolesStepView(vm: vm, onBack: handleBack)
+        case .measure:
+            MeasureStepView(vm: vm, onBack: handleBack)
+        case .interests:
+            InterestsStepView(vm: vm, onBack: handleBack)
+        case .purpose:
+            PurposeStepView(vm: vm, onBack: handleBack)
+        case .hometown:
+            HometownStepView(vm: vm, onBack: handleBack)
         }
     }
 

@@ -230,6 +230,11 @@ struct OptionItem: Decodable {
         case code, label
     }
 
+    init(code: String, label: String) {
+        self.code = code
+        self.label = label
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         code = (try? c.decodeIfPresent(String.self, forKey: .code)) ?? ""

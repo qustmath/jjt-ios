@@ -120,15 +120,36 @@ enum ProfileSetupRules {
         let suffixes = ["兔", "猫", "渡鸦", "狐狸", "蝴蝶", "小鹿", "玫瑰", "烛火", "星星", "诗人"]
         return (prefixes.randomElement() ?? "雾中") + (suffixes.randomElement() ?? "兔")
     }
+
+    /// 自定义标签校验（对齐安卓 ProfileSetupViewModel.validateCustomTag 与后端 138 批口径）：
+    /// 总数上限 6、trim 后 2–10 字、仅中文/字母/数字/间隔点且至少含一个字母类字符、去重。
+    /// 返回错误文案；nil 表示通过。
+    static func validateCustomTag(_ text: String, existing: [String], total: Int) -> String? {
+        let tag = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if total >= 6 { return "最多选择 6 个" }
+        let chars = Array(tag)
+        if chars.count < 2 || chars.count > 10 { return "标签需为 2-10 个字" }
+        let allowed = chars.allSatisfy { $0.isLetter || $0.isNumber || $0 == "·" }
+        let hasLetter = chars.contains { $0.isLetter }
+        if !allowed || !hasLetter { return "标签只能包含中文、字母、数字" }
+        if existing.contains(where: { $0.trimmingCharacters(in: .whitespacesAndNewlines) == tag }) {
+            return "标签已存在"
+        }
+        return nil
+    }
 }
 
-// MARK: - 步骤（票 30 将在此扩展 04–08）
+// MARK: - 步骤（8 步，rawValue 与安卓 step 0..7 一致）
 
 enum ProfileSetupStep: Int, CaseIterable, Hashable {
     case basic = 0
     case hiddenAttr = 1
     case avatar = 2
-    // 票 30：roles = 3、measure = 4、interests = 5、purpose = 6、hometown = 7
+    case roles = 3
+    case measure = 4
+    case interests = 5
+    case purpose = 6
+    case hometown = 7
 }
 
 // MARK: - ViewModel
@@ -158,6 +179,35 @@ final class ProfileSetupViewModel: ObservableObject {
 
     // 03 精美头像
     @Published var avatar: String?
+
+    // 04 角色偏好
+    @Published var roles: [String] = []
+
+    // 05 身高体重
+    @Published var height: Int = 174
+    @Published var weight: Int = 60
+    @Published var careerCode: String?
+    @Published var incomeCode: String?
+    @Published var originalHeight: Int?
+    @Published var originalWeight: Int?
+    @Published var measureTouched = false
+
+    // 06 兴趣标签（已知 code + 自定义文本）
+    @Published var interests: Set<String> = []
+    @Published var customInterests: [String] = []
+    /// 载入时库里的兴趣总数（已知+自定义），用于区分「本来就没填」与「被用户清空」
+    @Published var originalInterestTotal = 0
+
+    // 07 交友目的（单选）+ 想一起做的事（已知 code + 自定义文本）
+    @Published var purpose: String?
+    @Published var activities: Set<String> = []
+    @Published var customActivities: [String] = []
+
+    // 08 家乡
+    @Published var provinceId: Int?
+    @Published var cityId: Int?
+    @Published var originalCityId: Int?
+    @Published var cityTouched = false
 
     private var loadInFlight = false
 
@@ -213,14 +263,48 @@ final class ProfileSetupViewModel: ObservableObject {
             }
             if missing.contains("hiddenAttr") { return .hiddenAttr }
             if missing.contains("avatar") { return .avatar }
-            // 票 29 阶段仅 01–03；服务端 missing 为其它项/空时落到 03 安全完成。
-            // 票 30 接入 04–08 时在此按 missing 映射到对应步骤。
-            return .avatar
+            // 服务端 missing 为其它项/空时落到 04（角色偏好），继续走完剩余可跳过步骤
+            return .roles
         }()
         let resolvedAvatar: String? = {
             guard let value = profile?.avatar,
                   !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             return value
+        }()
+        let resolvedRoles = profile?.roles ?? []
+        let resolvedHeight = profile?.height ?? 174
+        let resolvedWeight = profile?.weight ?? 60
+        let resolvedCareerCode = profile?.careerCode
+        let resolvedIncomeCode = profile?.incomeCode
+        let resolvedOriginalHeight = profile?.height
+        let resolvedOriginalWeight = profile?.weight
+        let resolvedInterests = Set(profile?.interests ?? [])
+        let resolvedCustomInterests = profile?.customInterests ?? []
+        let resolvedPurpose = profile?.purpose
+        let resolvedActivities = Set(profile?.activities ?? [])
+        let resolvedCustomActivities = profile?.customActivities ?? []
+        // 家乡回显：按 hometownAreaId 在省份树定位；无匹配/未填回退首个省份及其首个城市
+        let resolvedOriginalCityId = profile?.hometownAreaId
+        let resolvedProvince: OptionProvince? = {
+            if let areaId = profile?.hometownAreaId,
+               let matched = options.provinces.first(where: { prov in
+                   prov.cities.contains(where: { $0.code == String(areaId) })
+               }) {
+                return matched
+            }
+            return options.provinces.first
+        }()
+        let resolvedProvinceId = resolvedProvince?.id
+        let resolvedCityId: Int? = {
+            if let areaId = profile?.hometownAreaId,
+               let province = resolvedProvince,
+               province.cities.contains(where: { $0.code == String(areaId) }) {
+                return areaId
+            }
+            if let firstCode = resolvedProvince?.cities.first?.code {
+                return Int(firstCode)
+            }
+            return nil
         }()
 
         self.options = options
@@ -234,6 +318,24 @@ final class ProfileSetupViewModel: ObservableObject {
         self.birthdayTouched = false
         self.hiddenAttr = resolvedHiddenAttr
         self.avatar = resolvedAvatar
+        self.roles = resolvedRoles
+        self.height = resolvedHeight
+        self.weight = resolvedWeight
+        self.careerCode = resolvedCareerCode
+        self.incomeCode = resolvedIncomeCode
+        self.originalHeight = resolvedOriginalHeight
+        self.originalWeight = resolvedOriginalWeight
+        self.measureTouched = false
+        self.interests = resolvedInterests
+        self.customInterests = resolvedCustomInterests
+        self.originalInterestTotal = resolvedInterests.count + resolvedCustomInterests.count
+        self.purpose = resolvedPurpose
+        self.activities = resolvedActivities
+        self.customActivities = resolvedCustomActivities
+        self.provinceId = resolvedProvinceId
+        self.cityId = resolvedCityId
+        self.originalCityId = resolvedOriginalCityId
+        self.cityTouched = false
         self.error = nil
         self.done = false
         self.saving = false
@@ -268,6 +370,115 @@ final class ProfileSetupViewModel: ObservableObject {
         error = nil
     }
 
+    // MARK: - 04–08 输入（对齐安卓 ProfileSetupViewModel）
+
+    func toggleRole(_ code: String) {
+        if roles.contains(code) {
+            roles.removeAll { $0 == code }
+        } else if roles.count < 3 {
+            roles.append(code)
+        }
+        error = nil
+    }
+
+    func setHeight(_ value: Int) {
+        height = value
+        measureTouched = true
+        error = nil
+    }
+
+    func setWeight(_ value: Int) {
+        weight = value
+        measureTouched = true
+        error = nil
+    }
+
+    func setCareer(_ code: String?) {
+        careerCode = code
+        error = nil
+    }
+
+    func setIncome(_ code: String?) {
+        incomeCode = code
+        error = nil
+    }
+
+    func toggleInterest(_ code: String) {
+        let total = interests.count + customInterests.count
+        if interests.contains(code) {
+            interests.remove(code)
+        } else if total < 6 {
+            interests.insert(code)
+        }
+        error = nil
+    }
+
+    /// 新增自定义兴趣；返回错误文案（nil=成功）
+    func addCustomInterest(_ text: String) -> String? {
+        let tabs = options?.interestTabs ?? []
+        let knownLabels = tabs.flatMap { $0.items }.map { $0.label }
+        let existing = customInterests + knownLabels
+        let total = interests.count + customInterests.count
+        if let message = ProfileSetupRules.validateCustomTag(text, existing: existing, total: total) {
+            return message
+        }
+        customInterests.append(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        error = nil
+        return nil
+    }
+
+    func removeCustomInterest(_ text: String) {
+        customInterests.removeAll { $0 == text }
+        error = nil
+    }
+
+    func setPurpose(_ code: String) {
+        purpose = code
+        error = nil
+    }
+
+    func toggleActivity(_ code: String) {
+        let total = activities.count + customActivities.count
+        if activities.contains(code) {
+            activities.remove(code)
+        } else if total < 6 {
+            activities.insert(code)
+        }
+        error = nil
+    }
+
+    /// 新增自定义活动；返回错误文案（nil=成功）
+    func addCustomActivity(_ text: String) -> String? {
+        let knownLabels = (options?.activities ?? []).map { $0.label }
+        let existing = customActivities + knownLabels
+        let total = activities.count + customActivities.count
+        if let message = ProfileSetupRules.validateCustomTag(text, existing: existing, total: total) {
+            return message
+        }
+        customActivities.append(text.trimmingCharacters(in: .whitespacesAndNewlines))
+        error = nil
+        return nil
+    }
+
+    func removeCustomActivity(_ text: String) {
+        customActivities.removeAll { $0 == text }
+        error = nil
+    }
+
+    func selectProvince(_ provinceId: Int) {
+        let province = options?.provinces.first(where: { $0.id == provinceId })
+        self.provinceId = provinceId
+        self.cityId = province?.cities.first?.code.flatMap { Int($0) }
+        cityTouched = true
+        error = nil
+    }
+
+    func selectCity(_ cityId: Int) {
+        self.cityId = cityId
+        cityTouched = true
+        error = nil
+    }
+
     func setError(_ message: String) {
         error = message
     }
@@ -281,6 +492,18 @@ final class ProfileSetupViewModel: ObservableObject {
         guard let previous = ProfileSetupStep(rawValue: step.rawValue - 1) else { return }
         step = previous
         error = nil
+    }
+
+    /// 04–08 的「以后再说」：只前进不 PUT；08 上等于结束流程，不保存家乡（对齐安卓 skip）
+    func skip() {
+        guard !saving, step.rawValue >= 3 else { return }
+        if step.rawValue >= 7 {
+            done = true
+            error = nil
+        } else if let nextStep = ProfileSetupStep(rawValue: step.rawValue + 1) {
+            step = nextStep
+            error = nil
+        }
     }
 
     // MARK: - 下一步（校验 → PUT 本页字段 → 成功推进/完成）
@@ -303,9 +526,10 @@ final class ProfileSetupViewModel: ObservableObject {
                 // 01 保存成功后性别即锁定（与后端「设置后不可更换」一致）
                 if currentStep == .basic { self.genderLocked = true }
                 if let nextStep = ProfileSetupStep(rawValue: currentStep.rawValue + 1) {
+                    // 03 保存成功进入 04（roles）；其余按顺序推进
                     self.step = nextStep
                 } else {
-                    // 票 29 阶段 03 保存成功后完成流程落主页；票 30 接入 04–08 后由 .hometown 完成
+                    // 仅 08（hometown）保存成功才完成流程落主页
                     self.done = true
                 }
             } catch let caught {
@@ -331,6 +555,27 @@ final class ProfileSetupViewModel: ObservableObject {
             let value = (avatar ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             if value.isEmpty { return "请上传头像" }
             return nil
+        case .roles:
+            if roles.isEmpty || roles.count > 3 { return "请选择 1-3 个角色偏好" }
+            return nil
+        case .measure:
+            if height < 140 || height > 210 { return "身高需在 140-210cm 之间" }
+            if weight < 35 || weight > 125 { return "体重需在 35-125kg 之间" }
+            return nil
+        case .interests:
+            let total = interests.count + customInterests.count
+            if total < 2 || total > 6 { return "兴趣标签需选择 2-6 个（当前 \(total) 个）" }
+            return nil
+        case .purpose:
+            let total = activities.count + customActivities.count
+            if total == 1 { return "想一起做的事需选择 2-6 个（当前 1 个），或全部不选" }
+            if total > 6 { return "想一起做的事最多选择 6 个（当前 \(total) 个）" }
+            let purposeBlank = (purpose ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if purposeBlank && total == 0 { return "请选择交友目的，或选择 2-6 个想一起做的事" }
+            return nil
+        case .hometown:
+            if cityId == nil { return "请选择家乡城市" }
+            return nil
         }
     }
 
@@ -346,6 +591,28 @@ final class ProfileSetupViewModel: ObservableObject {
             return ProfileSetupSaveReq(hiddenAttr: hiddenAttr)
         case .avatar:
             return ProfileSetupSaveReq(avatar: avatar)
+        case .roles:
+            return ProfileSetupSaveReq(roles: roles)
+        case .measure:
+            return ProfileSetupSaveReq(
+                height: height,
+                weight: weight,
+                careerCode: careerCode,
+                incomeCode: incomeCode
+            )
+        case .interests:
+            return ProfileSetupSaveReq(
+                interests: Array(interests),
+                customInterests: customInterests
+            )
+        case .purpose:
+            return ProfileSetupSaveReq(
+                purpose: purpose,
+                activities: Array(activities),
+                customActivities: customActivities
+            )
+        case .hometown:
+            return ProfileSetupSaveReq(hometownAreaId: cityId)
         }
     }
 }

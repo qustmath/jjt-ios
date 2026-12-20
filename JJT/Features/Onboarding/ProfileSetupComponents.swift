@@ -1,6 +1,7 @@
 import SwiftUI
 import UIKit
 import PhotosUI
+import Foundation
 
 // MARK: - Setup 专用主题（独立于全局 Noir；数值对齐文档 §6.4 / 安卓 ProfileSetupComponents.kt）
 
@@ -281,13 +282,15 @@ struct RegHeading: View {
     }
 }
 
-/// 页面骨架（对齐 .reg-auth-page / RegScaffold）：eyebrow + 标题 + 副标题 +
+/// 页面骨架（对齐 .reg-auth-page / RegScaffold）：返回 + eyebrow + 进度 + 标题 + 副标题 +
 /// 可滚动内容 + 安全说明 + 底部按钮
 struct RegScaffold<Footer: View, Content: View>: View {
     let tone: RegTone
     let eyebrow: String
     let title: String
     let subtitle: String?
+    let progress: (Int, Int)?
+    let scrollable: Bool
     let onBack: () -> Void
     private let footer: Footer
     private let content: Content
@@ -297,6 +300,8 @@ struct RegScaffold<Footer: View, Content: View>: View {
         eyebrow: String,
         title: String,
         subtitle: String? = nil,
+        progress: (Int, Int)? = nil,
+        scrollable: Bool = true,
         onBack: @escaping () -> Void,
         @ViewBuilder footer: () -> Footer,
         @ViewBuilder content: () -> Content
@@ -305,6 +310,8 @@ struct RegScaffold<Footer: View, Content: View>: View {
         self.eyebrow = eyebrow
         self.title = title
         self.subtitle = subtitle
+        self.progress = progress
+        self.scrollable = scrollable
         self.onBack = onBack
         self.footer = footer()
         self.content = content()
@@ -336,13 +343,24 @@ struct RegScaffold<Footer: View, Content: View>: View {
                     .tracking(3)
                     .foregroundStyle(tone.accent)
                 Spacer(minLength: 8)
+                if let progressValue = progress {
+                    Text("\(progressValue.0) / \(progressValue.1)")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.35))
+                        .padding(.trailing, 52)
+                }
             }
             .padding(.top, 12)
+            if let progressValue = progress {
+                RegProgressBar(current: progressValue.0, total: progressValue.1, tone: tone)
+                    .padding(.top, 10)
+                    .padding(.trailing, 52)
+            }
             Text(title)
                 .font(.system(size: 28, weight: .bold, design: .serif))
                 .tracking(2)
                 .foregroundStyle(RegPalette.ivory)
-                .padding(.top, 18)
+                .padding(.top, progress == nil ? 18 : 14)
             if let sub = subtitle, !sub.isEmpty {
                 Text(sub)
                     .font(.system(size: 12))
@@ -353,17 +371,26 @@ struct RegScaffold<Footer: View, Content: View>: View {
         }
     }
 
-    private var contentArea: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 0) {
-                content
+    @ViewBuilder private var contentArea: some View {
+        if scrollable {
+            ScrollView(.vertical, showsIndicators: false) {
+                contentColumn
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.top, 14)
-            .padding(.bottom, 12)
+            .scrollDismissesKeyboard(.interactively)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        } else {
+            contentColumn
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .scrollDismissesKeyboard(.interactively)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var contentColumn: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            content
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 14)
+        .padding(.bottom, 12)
     }
 
     private var privacyRow: some View {
@@ -378,6 +405,38 @@ struct RegScaffold<Footer: View, Content: View>: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.bottom, 10)
+    }
+}
+
+/// 进度条（3pt，accent 横向渐变；对齐安卓 RegProgress）
+private struct RegProgressBar: View {
+    let current: Int
+    let total: Int
+    let tone: RegTone
+
+    private var fraction: CGFloat {
+        guard total > 0 else { return 0 }
+        return min(max(CGFloat(current) / CGFloat(total), 0), 1)
+    }
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color.white.opacity(0.07))
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [tone.rgb.opacity(0.55), tone.accent],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: max(geo.size.width * fraction, 0))
+            }
+        }
+        .frame(height: 3)
+        .animation(.easeOut(duration: 0.25), value: current)
     }
 }
 
@@ -1018,5 +1077,675 @@ struct RegAvatarExamples: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .stroke(tone.rgb.opacity(0.2), lineWidth: 1)
         )
+    }
+}
+
+// MARK: - 04–08 通用按钮 / 卡片 / 网格 / 胶囊 / 弹窗（对齐安卓 ProfileSetupComponents.kt）
+
+/// 次按钮（对齐安卓 RegSecondaryButton）：高 54 / 圆角 17 / 白 3.5% 底 + 白 10% 描边
+struct RegSecondaryButton: View {
+    let text: String
+    let onClick: () -> Void
+
+    var body: some View {
+        Button(action: onClick) {
+            Text(text)
+                .font(.system(size: 14))
+                .foregroundStyle(Color.white.opacity(0.48))
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .background(Color.white.opacity(0.035))
+                .clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 17, style: .continuous)
+                        .stroke(Color.white.opacity(0.1), lineWidth: 1)
+                )
+        }
+        .buttonStyle(RegPressButtonStyle())
+        .accessibilityLabel(text)
+    }
+}
+
+/// 04–08 底部：错误提示 +「以后再说」次按钮 + 主按钮（宽度权重 1 : 1.4，对齐安卓 footer）
+struct RegSkipNextFooter: View {
+    let tone: RegTone
+    let error: String?
+    let primaryText: String
+    let primaryEnabled: Bool
+    let loading: Bool
+    let onSkip: () -> Void
+    let onNext: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            RegError(message: error)
+            GeometryReader { geo in
+                let spacing: CGFloat = 12
+                let available = max(geo.size.width - spacing, 0)
+                HStack(spacing: spacing) {
+                    RegSecondaryButton(text: "以后再说", onClick: onSkip)
+                        .frame(width: available / 2.4)
+                    RegPrimaryButton(
+                        text: primaryText,
+                        tone: tone,
+                        enabled: primaryEnabled,
+                        loading: loading,
+                        onClick: onNext
+                    )
+                    .frame(width: available * 1.4 / 2.4)
+                }
+            }
+            .frame(height: 54)
+        }
+    }
+}
+
+/// 04 角色 / 07 目的：纵向选择卡（选中描边/对勾/可选内联说明或「说明」弹窗）
+struct RegSelectCard: View {
+    let label: String
+    let selected: Bool
+    let tone: RegTone
+    var desc: String? = nil
+    var trailingDot: Bool = false
+    var muted: Bool = false
+    var info: (() -> Void)? = nil
+    let onClick: () -> Void
+
+    private var shape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 19, style: .continuous)
+    }
+
+    var body: some View {
+        ZStack {
+            Button(action: onClick) {
+                cardContent
+            }
+            .buttonStyle(.plain)
+
+            if let infoAction = info, !trailingDot {
+                infoOverlay(infoAction)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .background { cardBackground }
+        .clipShape(shape)
+        .overlay {
+            shape.stroke(selected ? tone.rgb.opacity(0.72) : Color.white.opacity(0.09), lineWidth: 1)
+        }
+        .alpha(muted ? 0.45 : 1)
+        .animation(.easeOut(duration: 0.24), value: selected)
+    }
+
+    private var cardContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 0) {
+                Text(label)
+                    .font(.system(size: 14, weight: selected ? .medium : .regular))
+                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.53))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if info != nil && !trailingDot {
+                    infoCapsule
+                        .opacity(0)
+                        .accessibilityHidden(true)
+                    Spacer().frame(width: 8)
+                }
+                trailingIndicator
+            }
+            if info == nil && selected,
+               let descText = desc,
+               !descText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                Text(descText)
+                    .font(.system(size: 11))
+                    .lineSpacing(4)
+                    .foregroundStyle(Color.white.opacity(0.55))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 8)
+            }
+        }
+        .padding(.horizontal, 15)
+        .padding(.vertical, 13)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+    }
+
+    private var infoCapsule: some View {
+        Text("说明")
+            .font(.system(size: 10))
+            .foregroundStyle(tone.accent)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(tone.rgb.opacity(0.12))
+            .clipShape(Capsule())
+    }
+
+    private func infoOverlay(_ action: @escaping () -> Void) -> some View {
+        HStack(spacing: 0) {
+            Spacer(minLength: 0)
+            Button(action: action) {
+                infoCapsule
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("说明")
+            Spacer().frame(width: 25 + 8)
+        }
+        .padding(.horizontal, 15)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder private var trailingIndicator: some View {
+        if trailingDot {
+            Circle()
+                .fill(selected ? tone.accent : Color.white.opacity(0.14))
+                .frame(width: 5, height: 5)
+        } else {
+            ZStack {
+                Circle()
+                    .fill(selected ? tone.rgb.opacity(0.38) : Color.clear)
+                Circle()
+                    .stroke(
+                        selected ? tone.rgb.opacity(0.75) : Color.white.opacity(0.12),
+                        lineWidth: 1
+                    )
+                Image(systemName: selected ? "checkmark" : "plus")
+                    .font(.system(size: selected ? 10 : 11, weight: .semibold))
+                    .foregroundStyle(selected ? Color.white : Color.white.opacity(0.35))
+            }
+            .frame(width: 25, height: 25)
+        }
+    }
+
+    @ViewBuilder private var cardBackground: some View {
+        if selected {
+            LinearGradient(
+                colors: [tone.rgb.opacity(0.25), tone.rgb.opacity(0.07)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        } else {
+            LinearGradient(
+                colors: [Color.white.opacity(0.04), Color.white.opacity(0.014)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            )
+        }
+    }
+}
+
+// MARK: - 06 兴趣标签网格
+
+private struct RegInterestCell: Identifiable {
+    let id: Int
+    let index: Int
+    let item: OptionItem
+}
+
+/// 06 兴趣标签：6 类 Tab + 双列多选（2-6，含自定义）
+struct RegInterestGrid: View {
+    let tabs: [OptionInterestTab]
+    let tabIndex: Int
+    let selected: Set<String>
+    let totalSelected: Int
+    var maxSelected: Int = 6
+    let tone: RegTone
+    let onTab: (Int) -> Void
+    let onToggle: (String) -> Void
+
+    private var items: [OptionItem] {
+        guard tabs.indices.contains(tabIndex) else { return [] }
+        return tabs[tabIndex].items
+    }
+
+    private var rows: [[RegInterestCell]] {
+        var result: [[RegInterestCell]] = []
+        var current: [RegInterestCell] = []
+        for (index, item) in items.enumerated() {
+            current.append(RegInterestCell(id: index, index: index, item: item))
+            if current.count == 2 {
+                result.append(current)
+                current = []
+            }
+        }
+        if !current.isEmpty { result.append(current) }
+        return result
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(Array(tabs.enumerated()), id: \.offset) { index, tab in
+                        tabChip(index: index, label: tab.label)
+                    }
+                }
+            }
+            VStack(spacing: 9) {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    HStack(spacing: 9) {
+                        ForEach(row) { cell in
+                            interestCard(cell: cell)
+                                .frame(maxWidth: .infinity)
+                        }
+                        if row.count == 1 {
+                            Spacer(minLength: 0)
+                                .frame(maxWidth: .infinity)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 14)
+        }
+    }
+
+    private func tabChip(index: Int, label: String) -> some View {
+        let on = index == tabIndex
+        return Button {
+            onTab(index)
+        } label: {
+            Text(label)
+                .font(.system(size: 11))
+                .foregroundStyle(on ? Color.white : Color.white.opacity(0.38))
+                .padding(.horizontal, 15)
+                .padding(.vertical, 8)
+                .background(on ? tone.rgb.opacity(0.2) : Color.clear)
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule().stroke(on ? tone.rgb.opacity(0.5) : Color.clear, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func interestCard(cell: RegInterestCell) -> some View {
+        let on = selected.contains(cell.item.code)
+        let atMax = !on && totalSelected >= maxSelected
+        return Button {
+            onToggle(cell.item.code)
+        } label: {
+            HStack(spacing: 0) {
+                Text(String(format: "%02d", cell.index + 1))
+                    .font(.system(size: 9, design: .monospaced))
+                    .foregroundStyle(on ? tone.accent : Color.white.opacity(0.2))
+                Text(cell.item.label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(on ? Color.white : Color.white.opacity(0.5))
+                    .lineLimit(1)
+                    .padding(.leading, 7)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if on {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(Color.white)
+                }
+            }
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity)
+            .frame(height: 50)
+            .background { cardBackground(on: on) }
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .stroke(on ? tone.rgb.opacity(0.65) : Color.white.opacity(0.085), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(atMax)
+        .alpha(atMax ? 0.4 : 1)
+    }
+
+    private func cardBackground(on: Bool) -> some View {
+        LinearGradient(
+            colors: on
+                ? [tone.rgb.opacity(0.25), tone.rgb.opacity(0.08)]
+                : [Color.white.opacity(0.04), Color.white.opacity(0.012)],
+            startPoint: .topLeading,
+            endPoint: .bottomTrailing
+        )
+    }
+}
+
+// MARK: - 07 活动 / 自定义标签胶囊流式布局
+
+private struct RegFlowLayout: Layout {
+    var spacing: CGFloat = 8
+    var lineSpacing: CGFloat = 8
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let proposedWidth = proposal.width ?? 0
+        let hasFiniteWidth = proposedWidth.isFinite && proposedWidth > 0
+        let maxWidth: CGFloat = hasFiniteWidth ? proposedWidth : .greatestFiniteMagnitude
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        var maxRowWidth: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+            maxRowWidth = max(maxRowWidth, x - spacing)
+        }
+        let width: CGFloat = hasFiniteWidth ? proposedWidth : maxRowWidth
+        return CGSize(width: width, height: subviews.count == 0 ? 0 : y + rowHeight)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let maxWidth = bounds.width
+        var x: CGFloat = 0
+        var y: CGFloat = 0
+        var rowHeight: CGFloat = 0
+        for subview in subviews {
+            let size = subview.sizeThatFits(.unspecified)
+            if x > 0 && x + size.width > maxWidth {
+                x = 0
+                y += rowHeight + lineSpacing
+                rowHeight = 0
+            }
+            subview.place(
+                at: CGPoint(x: bounds.minX + x, y: bounds.minY + y),
+                proposal: ProposedViewSize(width: size.width, height: size.height)
+            )
+            x += size.width + spacing
+            rowHeight = max(rowHeight, size.height)
+        }
+    }
+}
+
+/// 07 活动 / 自定义标签胶囊（多选上限 6；singleSelect 为单选：未选项不置灰且可切换）
+struct RegChipFlow: View {
+    let items: [OptionItem]
+    let selected: Set<String>
+    let tone: RegTone
+    let totalSelected: Int
+    var maxSelected: Int = 6
+    var custom: [String] = []
+    var onAddCustom: (() -> Void)? = nil
+    var onRemoveCustom: ((String) -> Void)? = nil
+    var singleSelect: Bool = false
+    let onToggle: (String) -> Void
+
+    var body: some View {
+        RegFlowLayout(spacing: 8, lineSpacing: 8) {
+            ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                chipView(item)
+            }
+            ForEach(Array(custom.enumerated()), id: \.offset) { _, tag in
+                customChipView(tag)
+            }
+            if let addAction = onAddCustom, totalSelected < maxSelected {
+                addChip(addAction)
+            }
+        }
+    }
+
+    private func chipView(_ item: OptionItem) -> some View {
+        let on = selected.contains(item.code)
+        let atMax = !singleSelect && !on && totalSelected >= maxSelected
+        return Button {
+            onToggle(item.code)
+        } label: {
+            HStack(spacing: 0) {
+                Circle()
+                    .fill(on ? tone.accent : Color.white.opacity(0.2))
+                    .frame(width: 4, height: 4)
+                Text(item.label)
+                    .font(.system(size: 11))
+                    .foregroundStyle(on ? Color.white : Color.white.opacity(0.48))
+                    .padding(.leading, 6)
+                if on {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(Color.white)
+                        .padding(.leading, 4)
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(on ? tone.rgb.opacity(0.22) : Color.white.opacity(0.035))
+            .clipShape(Capsule())
+            .overlay(
+                Capsule().stroke(on ? tone.rgb.opacity(0.68) : Color.white.opacity(0.09), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .disabled(atMax)
+        .alpha(atMax ? 0.4 : 1)
+    }
+
+    private func customChipView(_ tag: String) -> some View {
+        HStack(spacing: 0) {
+            Text(tag)
+                .font(.system(size: 11))
+                .foregroundStyle(Color.white)
+            if let removeAction = onRemoveCustom {
+                Button {
+                    removeAction(tag)
+                } label: {
+                    Text("×")
+                        .font(.system(size: 14))
+                        .foregroundStyle(Color.white.opacity(0.75))
+                        .padding(.leading, 6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("删除\(tag)")
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(tone.rgb.opacity(0.22))
+        .clipShape(Capsule())
+        .overlay(
+            Capsule().stroke(tone.rgb.opacity(0.68), lineWidth: 1)
+        )
+    }
+
+    private func addChip(_ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("+ 自定义")
+                .font(.system(size: 11))
+                .foregroundStyle(tone.accent)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .background(Color.white.opacity(0.035))
+                .clipShape(Capsule())
+                .overlay(
+                    Capsule().stroke(Color.white.opacity(0.18), lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("自定义标签")
+    }
+}
+
+// MARK: - 弹窗：自定义标签 / 说明
+
+/// 自定义标签输入弹窗（对齐安卓 RegCustomTagDialog）：确认时交给调用方校验，错误留在弹窗内提示
+struct RegCustomTagDialog: View {
+    let title: String
+    let onDismiss: () -> Void
+    let onConfirm: (String) -> String?
+
+    @State private var text = ""
+    @State private var errorMessage: String? = nil
+
+    private var textBinding: Binding<String> {
+        Binding(
+            get: { text },
+            set: { newValue in
+                text = String(newValue.prefix(10))
+                errorMessage = nil
+            }
+        )
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55)
+                .ignoresSafeArea()
+                .onTapGesture { onDismiss() }
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(RegPalette.ivory)
+
+                ZStack(alignment: .leading) {
+                    if text.isEmpty {
+                        Text("2-10 个字，中文/字母/数字/间隔点")
+                            .font(.system(size: 14))
+                            .foregroundStyle(Color.white.opacity(0.35))
+                            .allowsHitTesting(false)
+                    }
+                    TextField("", text: textBinding)
+                        .font(.system(size: 14))
+                        .foregroundStyle(RegPalette.ivory)
+                        .tint(RegRed.accent)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .accessibilityLabel("自定义标签")
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+                .background(Color.white.opacity(0.04))
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .stroke(
+                            errorMessage == nil ? Color.white.opacity(0.18) : RegPalette.error,
+                            lineWidth: 1
+                        )
+                )
+                .padding(.top, 14)
+
+                if let errorText = errorMessage {
+                    Text(errorText)
+                        .font(.system(size: 11))
+                        .foregroundStyle(RegPalette.error)
+                        .padding(.top, 6)
+                }
+
+                HStack(spacing: 4) {
+                    Spacer(minLength: 0)
+                    Button(action: onDismiss) {
+                        Text("取消")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(Color.white.opacity(0.55))
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.plain)
+
+                    Button {
+                        if let message = onConfirm(text) {
+                            errorMessage = message
+                        } else {
+                            onDismiss()
+                        }
+                    } label: {
+                        Text("添加")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(RegRed.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 10)
+            }
+            .padding(20)
+            .background(Color(red: 0x1C/255, green: 0x1B/255, blue: 0x20/255))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
+            .padding(.horizontal, 28)
+        }
+    }
+}
+
+private struct RegInfoTextHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// 属性/角色说明弹窗（对齐安卓 RegInfoDialog）：全文 + 最大高 420 可滚动 + 关闭
+struct RegInfoDialog: View {
+    let title: String
+    let label: String
+    let text: String
+    let onDismiss: () -> Void
+
+    @State private var textHeight: CGFloat = 0
+
+    private var hasLabel: Bool {
+        !label.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    var body: some View {
+        ZStack {
+            Color.black.opacity(0.55)
+                .ignoresSafeArea()
+                .onTapGesture { onDismiss() }
+
+            VStack(alignment: .leading, spacing: 0) {
+                Text(title)
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(RegPalette.ivory)
+
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(alignment: .leading, spacing: 0) {
+                        if hasLabel {
+                            Text(label)
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(RegRed.accent)
+                                .padding(.bottom, 6)
+                        }
+                        Text(text)
+                            .font(.system(size: 12))
+                            .lineSpacing(6)
+                            .foregroundStyle(Color.white.opacity(0.78))
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .background(
+                        GeometryReader { geo in
+                            Color.clear.preference(key: RegInfoTextHeightKey.self, value: geo.size.height)
+                        }
+                    )
+                }
+                .frame(height: min(max(textHeight, 1), 420))
+                .onPreferenceChange(RegInfoTextHeightKey.self) { height in
+                    textHeight = height
+                }
+                .padding(.top, 14)
+
+                HStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Button(action: onDismiss) {
+                        Text("关闭")
+                            .font(.system(size: 14, weight: .medium))
+                            .foregroundStyle(RegRed.accent)
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 8)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.top, 10)
+            }
+            .padding(20)
+            .background(Color(red: 0x1C/255, green: 0x1B/255, blue: 0x20/255))
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                    .stroke(Color.white.opacity(0.08), lineWidth: 1)
+            )
+            .padding(.horizontal, 28)
+        }
     }
 }

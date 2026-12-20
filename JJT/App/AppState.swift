@@ -100,7 +100,7 @@ final class AppState: ObservableObject {
         }
     }
 
-    /// 完善资料流程完成（03 保存成功，票 29 阶段落主页）或确认退出 → 关闭流程显示主界面
+    /// 完善资料流程完成（08 保存成功或 08「以后再说」）或确认退出 → 关闭流程显示主界面
     func closeProfileSetup() {
         showProfileSetup = false
     }
