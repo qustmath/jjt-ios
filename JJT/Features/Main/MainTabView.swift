@@ -98,6 +98,7 @@ struct MainTabView: View {
         .coordinateSpace(name: GuideCoordinateSpace.root)
         // 每日活跃上报（每日首次生效，对齐安卓启动调用）+ 消息未读角标启动
         .task {
+            AcademyGate.shared.loadIfNeeded()
             _ = try? await TaskAPI.dailyActive()
             whisper.start()
         }

@@ -7,6 +7,8 @@ import SwiftUI
 struct MeView: View {
 
     @StateObject private var vm = MeViewModel()
+    /// 学园开关（fail-close；MainTabView 启动时拉取一次）
+    @ObservedObject private var academyGate = AcademyGate.shared
 
     @State private var showProfile = false
     @State private var showWallet = false
@@ -26,6 +28,7 @@ struct MeView: View {
     @State private var showCouponCenter = false
     @State private var showFavorites = false
     @State private var showPostFavorites = false
+    @State private var showCourseFavorites = false
     @State private var showScan = false
     /// 功能指引第 3/4 步滚动请求去重（token）
     @State private var scheduledGuideScrollToken = 0
@@ -134,6 +137,9 @@ struct MeView: View {
         }
         .fullScreenCover(isPresented: $showPostFavorites) {
             PostInteractionListView(kind: .favorite)
+        }
+        .fullScreenCover(isPresented: $showCourseFavorites) {
+            CourseFavoritesView()
         }
     }
 
@@ -574,7 +580,7 @@ struct MeView: View {
     }
 
     private var serviceItems: [MeServiceItem] {
-        [
+        var items: [MeServiceItem] = [
             MeServiceItem(
                 name: "我的钱包", icon: "ic_lucide_wallet", gold: true, badge: nil,
                 action: { showWallet = true },
@@ -591,6 +597,16 @@ struct MeView: View {
                 anchorKey: nil
             )
         ]
+        if academyGate.enabled {
+            items.append(
+                MeServiceItem(
+                    name: "课程收藏", icon: "ic_lucide_star", gold: false, badge: nil,
+                    action: { showCourseFavorites = true },
+                    anchorKey: nil
+                )
+            )
+        }
+        return items
     }
 
     private var servicesSection: some View {

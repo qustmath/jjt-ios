@@ -9,6 +9,8 @@ import SwiftUI
 struct HomeView: View {
 
     @StateObject private var vm = HomeViewModel()
+    /// 学园开关（fail-close；MainTabView 启动时拉取一次）
+    @ObservedObject private var academyGate = AcademyGate.shared
     @State private var toast: String?
     @State private var appearedOnce = false
     @State private var bannerIndex = 0
@@ -19,6 +21,7 @@ struct HomeView: View {
     @State private var showSearchGroup = false
     @State private var showQuiz = false
     @State private var showMall = false
+    @State private var showAcademy = false
     @State private var showLobby = false
     // 蜜兔会动画：呼吸辉光 / 徽章扫光（流光改由 TimelineView 逐帧驱动，不走 state）
     @State private var mituGlow = false
@@ -138,6 +141,9 @@ struct HomeView: View {
         }
         .fullScreenCover(isPresented: $showMall) {
             MallHomeView()
+        }
+        .fullScreenCover(isPresented: $showAcademy) {
+            AcademyHomeView()
         }
         // 门店大厅（聊天室，对齐安卓首页「门店大厅」入口）
         .fullScreenCover(isPresented: $showLobby) {
@@ -425,7 +431,7 @@ struct HomeView: View {
     // MARK: - 功能目录 · 横滑排
 
     private struct Entry: Identifiable {
-        let id = UUID()
+        var id: String { name }
         let name: String
         let en: String
         let icon: String
@@ -433,20 +439,30 @@ struct HomeView: View {
         let tab: Int?
     }
 
-    private let entries: [Entry] = [
-        .init(name: "礼物中心", en: "Atelier", icon: "giftcard", tab: nil),
-        .init(name: "组局", en: "Gather", icon: "person.3", tab: nil),
-        .init(name: "群聊", en: "Channel", icon: "bubble.left.and.bubble.right", tab: nil),
-        .init(name: "广场动态", en: "Square", icon: "flame", tab: 1),
-        // 门店大厅暂不上线，入口隐藏（恢复时取消注释；与安卓 65e5308 同口径，扫码/深链不受控）
-        // .init(name: "门店大厅", en: "Lounge", icon: "storefront", tab: nil),
-        .init(name: "匹配", en: "Match", icon: "heart", tab: nil),
-        .init(name: "AI伴侣", en: "Companion", icon: "sparkles", tab: nil),
-        .init(name: "属性测试", en: "Persona", icon: "testtube.2", tab: nil),
-        .init(name: "商城", en: "Boutique", icon: "bag", tab: nil),
-        // 选美：2026-10-31 真机验收临时入口（正式入口仍走轮播图 t=pageant 深链），测完删
-        .init(name: "选美", en: "Pageant", icon: "crown", tab: nil),
-    ]
+    /// 功能目录（学园按服务端开关显隐；位于组局之后、群聊之前）
+    private var entries: [Entry] {
+        var list: [Entry] = [
+            .init(name: "礼物中心", en: "Atelier", icon: "giftcard", tab: nil),
+            .init(name: "组局", en: "Gather", icon: "person.3", tab: nil),
+        ]
+        if academyGate.enabled {
+            // 图标用 SF Symbol book 近似 Android Icons.Filled.MenuBook（目录均为 SF Symbols）
+            list.append(.init(name: "学园", en: "Academy", icon: "book", tab: nil))
+        }
+        list.append(contentsOf: [
+            .init(name: "群聊", en: "Channel", icon: "bubble.left.and.bubble.right", tab: nil),
+            .init(name: "广场动态", en: "Square", icon: "flame", tab: 1),
+            // 门店大厅暂不上线，入口隐藏（恢复时取消注释；与安卓 65e5308 同口径，扫码/深链不受控）
+            // .init(name: "门店大厅", en: "Lounge", icon: "storefront", tab: nil),
+            .init(name: "匹配", en: "Match", icon: "heart", tab: nil),
+            .init(name: "AI伴侣", en: "Companion", icon: "sparkles", tab: nil),
+            .init(name: "属性测试", en: "Persona", icon: "testtube.2", tab: nil),
+            .init(name: "商城", en: "Boutique", icon: "bag", tab: nil),
+            // 选美：2026-10-31 真机验收临时入口（正式入口仍走轮播图 t=pageant 深链），测完删
+            .init(name: "选美", en: "Pageant", icon: "crown", tab: nil),
+        ])
+        return list
+    }
 
     private var entryRail: some View {
         ZStack(alignment: .trailing) {
@@ -455,6 +471,7 @@ struct HomeView: View {
                     ForEach(entries) { e in
                         Button {
                             if e.name == "组局" { showEventList = true }
+                            else if e.name == "学园" { showAcademy = true }
                             else if e.name == "礼物中心" { showGiftCenter = true }
                             else if e.name == "群聊" { showSearchGroup = true }
                             else if e.name == "属性测试" { showQuiz = true }
