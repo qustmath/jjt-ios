@@ -285,6 +285,11 @@ enum WishAPI {
         )
     }
 
+    /// 聊天「＋→心愿」选择器：当前登录用户本人 open 且商品有效心愿（无参）
+    static func openList() async throws -> [WishInfo] {
+        try await APIClient.shared.get("app-api/trade/wish/open-list")
+    }
+
     /// 发起心愿（快递地址由服务端取发起人默认地址，不传地址 id）
     static func create(_ req: WishCreateReq) async throws -> Int64 {
         try await APIClient.shared.post("app-api/trade/wish/create", body: req)

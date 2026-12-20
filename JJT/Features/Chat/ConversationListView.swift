@@ -1861,6 +1861,8 @@ final class ConversationListViewModel: ObservableObject {
                 let title = (obj["title"] as? String ?? "")
                     .trimmingCharacters(in: .whitespacesAndNewlines)
                 return title.isEmpty ? "[活动]" : "[活动] \(title)"
+            case "wish":
+                return "[心愿]"
             case "image":
                 return "[图片]"
             default:

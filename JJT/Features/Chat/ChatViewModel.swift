@@ -12,6 +12,7 @@ enum ChatMsgKind {
     case redPacket
     case postShare
     case activity
+    case wish
 }
 
 struct ChatMessage: Identifiable {
@@ -62,6 +63,8 @@ struct ChatMessage: Identifiable {
     var activityId: Int64?
     var activityTitle: String?
     var activityCover: String?
+    // 心愿卡片（type=wish：{"type":"wish","wishId":12}；nil 为非法占位消息）
+    var wishId: Int64?
     // 引用
     var quoteText: String?
     var quoteSenderName: String?
@@ -514,6 +517,24 @@ final class ChatViewModel: ObservableObject {
                     return m
                 }
                 return base("[活动]")
+            // 心愿卡片：{"type":"wish","wishId":12}（服务端完成消息 / 加号发送 / 历史重连）
+            case "wish":
+                let rawJson = String(data: data, encoding: .utf8)
+                switch WishChatLogic.parseWishCustomMessage(json: rawJson) {
+                case .wishCard(let wishId):
+                    var m = base("[心愿]")
+                    m.kind = .wish
+                    m.wishId = wishId
+                    return m
+                case .invalidWish:
+                    // wishId 缺失/非法：不可用心愿占位消息，不请求详情、不误判其他类型
+                    var m = base("[心愿]")
+                    m.kind = .wish
+                    m.wishId = nil
+                    return m
+                case .notWish:
+                    return nil
+                }
             default:
                 return nil
             }
@@ -684,6 +705,42 @@ final class ChatViewModel: ObservableObject {
                 appendMine(m)
             } catch {
                 self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// 发送心愿卡自定义消息（加号「心愿」选择器选中后调用；对齐安卓 sendWishCard）。
+    /// 协议 {"type":"wish","wishId":<数字>}，单聊/群聊同 activity 卡走 ImManager 自定义消息通道；
+    /// 成功后才追加本地乐观消息，失败/预检拒绝只回调错误并提示，不伪造成功。
+    func sendWishCard(
+        wishId: Int64,
+        onSuccess: (() -> Void)? = nil,
+        onError: ((String) -> Void)? = nil
+    ) {
+        guard let json = WishChatLogic.buildWishMessageJson(wishId: wishId) else {
+            let message = WishChatLogic.sendInvalidParams
+            error = message
+            onError?(message)
+            return
+        }
+        Task {
+            if let deny = await MessageCheckAPI.check(scene: isGroup ? "group" : "c2c", target: peerId) {
+                self.error = deny
+                onError?(deny)
+                return
+            }
+            do {
+                try await ImManager.shared.sendCustom(json, to: peerId, isGroup: isGroup)
+                var m = ChatMessage(isMine: true, senderId: "", senderName: "", senderAvatar: myAvatar,
+                                    text: "[心愿]", timestamp: Int64(Date().timeIntervalSince1970))
+                m.kind = .wish
+                m.wishId = wishId
+                appendMine(m)
+                onSuccess?()
+            } catch {
+                let message = error.localizedDescription
+                self.error = message
+                onError?(message)
             }
         }
     }

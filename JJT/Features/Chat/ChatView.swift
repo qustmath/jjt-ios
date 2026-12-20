@@ -2,7 +2,7 @@ import SwiftUI
 import PhotosUI
 
 /// 聊天页 — 单聊/群聊（对齐安卓 ChatScreen）
-/// 支持：文本 / 语音 / 图片(双指缩放预览) / 礼物 / 表情包 / 红包 / 帖子分享卡片 / 活动卡片 / 引用 / 历史翻页
+/// 支持：文本 / 语音 / 图片(双指缩放预览) / 礼物 / 表情包 / 红包 / 帖子分享卡片 / 活动卡片 / 心愿卡片 / 引用 / 历史翻页
 struct ChatView: View {
 
     let peerId: String
@@ -12,6 +12,7 @@ struct ChatView: View {
 
     @StateObject private var vm = ChatViewModel()
     @StateObject private var prank = PrankState()
+    @StateObject private var wishChatVM = WishChatViewModel()
     @ObservedObject private var bgStore = ChatBackgroundStore.shared
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
@@ -59,8 +60,11 @@ struct ChatView: View {
     @State private var recordTimer: Task<Void, Never>?
     @State private var recordToken = 0
 
-    // 加号五项：相册 / 拍照 / 红包 / 礼物→商城 / 活动
+    // 加号六项：相册 / 拍照 / 红包 / 礼物 / 活动 / 心愿
     @State private var showActivityPicker = false
+    @State private var showWishPicker = false
+    @State private var wishDetailId: Int64?
+    @State private var showWishCreate = false
     @State private var showMall = false
     @State private var showCamera = false
     @State private var showCameraDenied = false
@@ -119,6 +123,20 @@ struct ChatView: View {
             }
             // 整蛊：特效选择窗 + 购买确认（对齐安卓 PrankOverlay）
             PrankOverlayHost(prank: prank)
+            // 加号「心愿」选择器（自定义底部弹层，避免与其它 sheet/cover 冲突）
+            if showWishPicker {
+                WishSharePickerSheet(
+                    vm: wishChatVM,
+                    onClose: { showWishPicker = false },
+                    onRetry: { wishChatVM.openPicker() },
+                    onSend: { wish in handleWishPickerSend(wish) },
+                    onGoCreate: {
+                        showWishPicker = false
+                        showWishCreate = true
+                    }
+                )
+                .zIndex(20)
+            }
         }
         .jjtPageGestures()
         .onAppear {
@@ -236,7 +254,7 @@ struct ChatView: View {
         } message: {
             Text("请在系统设置中允许「荆棘兔」使用相机")
         }
-        // 加号「礼物」→ 商城
+        // 加号「礼物」→ 商城（票 07 已验收口径；单聊收到礼物卡点击回赠仍走 showGiftPanel）
         .fullScreenCover(isPresented: $showMall) {
             MallHomeView()
         }
@@ -248,6 +266,26 @@ struct ChatView: View {
             case .groupEvent(let id):
                 GroupEventDetailView(eventId: id)
             }
+        }
+        // 心愿卡片点击：打开指定心愿详情（票 25 WishView 支持 initialWishId 自动打开详情）
+        .fullScreenCover(isPresented: Binding(
+            get: { wishDetailId != nil },
+            set: { if !$0 { wishDetailId = nil } }
+        )) {
+            if let id = wishDetailId {
+                WishView(initialView: .all, initialWishId: id)
+            }
+        }
+        // 选择器空态「去发起心愿」：发起页关闭/成功后回到聊天并重新刷新选择器
+        .fullScreenCover(isPresented: $showWishCreate, onDismiss: {
+            wishChatVM.openPicker()
+            showWishPicker = true
+        }) {
+            WishCreateView(
+                editId: nil,
+                onBack: { showWishCreate = false },
+                onCreated: { _ in showWishCreate = false }
+            )
         }
         // 开红包（居中弹窗，对齐安卓 Dialog；不用底部半屏）
         .overlay {
@@ -794,6 +832,14 @@ struct ChatView: View {
             }
         case .postShare:
             postShareBubble(msg)
+        case .wish:
+            WishChatCardView(
+                wishId: msg.wishId,
+                state: wishCardState(for: msg.wishId),
+                onLoad: { wishChatVM.loadWish(wishId: $0) },
+                onRetry: { wishChatVM.retryWish(wishId: $0) },
+                onClick: { openWishCard($0) }
+            )
         }
     }
 
@@ -913,7 +959,7 @@ struct ChatView: View {
         )
         .clipShape(shape)
         .overlay(shape.stroke(isMine ? Noir.gold.opacity(0.4) : Noir.crimson.opacity(0.45), lineWidth: 1))
-        // 收到单聊礼物卡片：点击回赠（对齐安卓 onGiftReply；加号「礼物」已改为跳商城）
+        // 收到单聊礼物卡片：点击回赠（对齐安卓 onGiftReply）
         .contentShape(shape)
         .onTapGesture {
             if !isMine && !isGroup && !isOfficialPeer { showGiftPanel = true }
@@ -1400,7 +1446,36 @@ struct ChatView: View {
         }
     }
 
-    // MARK: - 功能面板（+ 号展开：相册 / 拍照 / 红包 / 礼物→商城 / 活动）
+    /// 点击聊天中的心愿卡片：打开指定心愿详情（非法 id 不跳转）
+    private func openWishCard(_ id: Int64) {
+        guard id > 0 else { return }
+        collapseInputState()
+        wishDetailId = id
+    }
+
+    /// 取当前 wishId 的卡片加载状态（nil/非法 id 不查缓存，直接走不可用占位）
+    private func wishCardState(for wishId: Int64?) -> WishCardLoadState? {
+        guard let wishId, wishId > 0 else { return nil }
+        return wishChatVM.state.cards[wishId]
+    }
+
+    /// 选择器点击某行发送心愿卡：先占发送态防重复，成功关闭选择器，失败保持弹层并展示错误
+    private func handleWishPickerSend(_ wish: WishInfo) {
+        let wishId = wish.id
+        guard wishChatVM.beginSend(wishId: wishId) else { return }
+        vm.sendWishCard(
+            wishId: wishId,
+            onSuccess: {
+                wishChatVM.onSendSuccess()
+                showWishPicker = false
+            },
+            onError: { message in
+                wishChatVM.onSendFailed(message)
+            }
+        )
+    }
+
+    // MARK: - 功能面板（+ 号展开：相册 / 拍照 / 红包 / 礼物 / 活动 / 心愿）
 
     private var actionPanel: some View {
         HStack(spacing: 0) {
@@ -1444,6 +1519,18 @@ struct ChatView: View {
                         .foregroundStyle(Noir.goldLight)
                 },
                 action: { closePanelAndRun { showActivityPicker = true } }
+            )
+            functionPanelItem(
+                label: "心愿",
+                icon: {
+                    LucideIcon(name: "ic_lucide_heart_handshake", size: 24, color: Noir.goldLight)
+                },
+                action: {
+                    closePanelAndRun {
+                        wishChatVM.openPicker()
+                        showWishPicker = true
+                    }
+                }
             )
         }
         .padding(.horizontal, 12)
