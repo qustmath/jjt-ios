@@ -64,6 +64,16 @@ struct ProfileAlbumImage: Decodable {
     let url: String?
 }
 
+/// 隐私相册上传请求（票 34；字段对齐安卓 AlbumAddReq）
+struct AlbumAddReq: Encodable {
+    let url: String
+}
+
+/// 隐私相册排序请求（票 34；必须提交当前相册全集 ID，字段对齐安卓 AlbumSortReq）
+struct AlbumSortReq: Encodable {
+    let ids: [Int64]
+}
+
 /// 活动足迹聚合（票 33；字段对齐安卓 UserProfileApi.kt ProfileActivities）
 /// 本人返回全量并带 visible 标记；他人由服务端过滤私密项，客户端只渲染返回数据。
 struct ProfileActivities: Decodable {
@@ -255,6 +265,24 @@ extension UserAPI {
         try await APIClient.shared.put(
             "app-api/member/profile/activity-visibility",
             body: ActivityVisibilityReq(scope: scope, refId: refId, visible: visible)
+        )
+    }
+
+    /// 上传隐私相册图片（票 34；URL 来自文件上传接口，对齐安卓 UserProfileApi.addAlbumImage）
+    static func addAlbumImage(url: String) async throws -> ProfileAlbumImage {
+        try await APIClient.shared.post("app-api/member/profile/album", body: AlbumAddReq(url: url))
+    }
+
+    /// 删除隐私相册图片（票 34；物理删，对齐安卓 UserProfileApi.deleteAlbumImage）
+    static func deleteAlbumImage(id: Int64) async throws -> Bool {
+        try await APIClient.shared.delete("app-api/member/profile/album/\(id)")
+    }
+
+    /// 保存隐私相册顺序（票 34；必须提交全部相册 ID，对齐安卓 UserProfileApi.sortAlbum）
+    static func sortAlbum(ids: [Int64]) async throws -> Bool {
+        try await APIClient.shared.put(
+            "app-api/member/profile/album/sort",
+            body: AlbumSortReq(ids: ids)
         )
     }
 }

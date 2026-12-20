@@ -3,7 +3,7 @@ import PhotosUI
 
 /// 个人主页（Space）— 对齐安卓 UserProfileScreen.kt 当前一期实现（本人 / 他人共用）
 /// 结构：封面 + 身份区（头像/纹章/昵称/位置/标签/双 Tab）+ 动态双列图流 / 资料 Tab + 他人底部固定操作栏
-/// 票 33 活动入口卡与活动足迹页已接入；票 34 隐私相册 / 票 35 风物集 仅保留挂点。
+/// 票 33 活动入口卡与活动足迹页、票 34 隐私相册已接入；票 35 风物集仅保留挂点。
 struct UserProfileView: View {
 
     let userId: Int64
@@ -29,6 +29,7 @@ struct UserProfileView: View {
     @State private var showMemberCenter = false
     @State private var showRealname = false
     @State private var showActivityFootprint = false
+    @State private var showAlbum = false
     /// 动态列表底部哨兵全局 y（自动翻页：滚到真实底部才请求）
     @State private var bottomMarkerMinY: CGFloat = .greatestFiniteMagnitude
 
@@ -185,6 +186,10 @@ struct UserProfileView: View {
         // 活动足迹（票 33：动态 Tab 入口卡点击进入；本人/他人共用）
         .fullScreenCover(isPresented: $showActivityFootprint) {
             ActivityFootprintView(userId: userId, selfHint: isSelf)
+        }
+        // 隐私相册（票 34：资料 Tab 区块进入；返回后重拉 profile 刷新区块/顺序/数量）
+        .fullScreenCover(isPresented: $showAlbum, onDismiss: { vm.load(userId: userId) }) {
+            ProfileAlbumView(userId: userId, selfHint: isSelf)
         }
         .jjtPageGestures()
     }
@@ -475,13 +480,28 @@ struct UserProfileView: View {
         }
     }
 
-    /// 票 34 接入点：隐私相册（资料 Tab；profile-features.albumEnabled 门控）
+    /// 票 34：隐私相册（资料 Tab；profile-features.albumEnabled 门控；只渲染服务端返回数据）
     @ViewBuilder
     private var profileAlbumHook: some View {
-        if vm.features?.albumEnabled == true {
-            // 票 34 在此接入 ProfileAlbumSection（隐私相册区块与入口）
-            EmptyView()
+        if vm.features?.albumEnabled == true,
+           isSelf || albumCount > 0 || !albumImages.isEmpty {
+            Spacer().frame(height: 20)
+            ProfileAlbumSectionView(
+                albumCount: albumCount,
+                images: albumImages,
+                isSelf: isSelf
+            ) {
+                showAlbum = true
+            }
         }
+    }
+
+    private var albumImages: [ProfileAlbumImage] {
+        vm.profile?.albumImages ?? []
+    }
+
+    private var albumCount: Int {
+        vm.profile?.albumCount ?? albumImages.count
     }
 
     // MARK: - 他人顶部操作（送礼 + 加好友；官方号不显示）
