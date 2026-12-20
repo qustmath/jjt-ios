@@ -115,6 +115,17 @@ struct ScanView: View {
                 return
             }
         }
+        // 心愿深链文本二维码 jjt://wish/{id}（对齐安卓 QrCodeParser/WishDeepLink）
+        if WishShareLogic.isWishLink(trimmed) {
+            if let wishId = WishShareLogic.parseWishLink(trimmed) {
+                dismiss()
+                let payload: [String: Any] = ["t": "wish", "wishId": NSNumber(value: wishId)]
+                NotificationCenter.default.post(name: .jjtDeepLink, object: payload)
+            } else {
+                lastResult = WishShareLogic.INVALID_LINK_NOTICE
+            }
+            return
+        }
         // 非 JSON 内容：按文本提示（对齐安卓 toast 未识别）
         guard let data = raw.data(using: .utf8),
               let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -142,6 +153,18 @@ struct ScanView: View {
                 NotificationCenter.default.post(name: .jjtDeepLink, object: payload)
             } else {
                 lastResult = "组局链接无效"
+            }
+        case "wish":
+            switch WishShareLogic.resolvePayload(obj) {
+            case .home:
+                dismiss()
+                NotificationCenter.default.post(name: .jjtDeepLink, object: ["t": "wish"])
+            case .detail(let wishId):
+                dismiss()
+                let payload: [String: Any] = ["t": "wish", "wishId": NSNumber(value: wishId)]
+                NotificationCenter.default.post(name: .jjtDeepLink, object: payload)
+            case .invalid:
+                lastResult = WishShareLogic.INVALID_LINK_NOTICE
             }
         case "pageant":
             dismiss()

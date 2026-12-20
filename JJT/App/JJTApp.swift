@@ -38,6 +38,12 @@ struct JJTApp: App {
             .onReceive(NotificationCenter.default.publisher(for: UIScene.willEnterForegroundNotification)) { _ in
                 Task { @MainActor in ImManager.shared.notifyForeground() }
             }
+            // 外部深链 jjt://wish/{id}（冷/热启动；未登录暂存，登录后自动消费）
+            .onOpenURL { url in
+                Task { @MainActor in
+                    appState.handleOpenURL(url)
+                }
+            }
         }
     }
 }

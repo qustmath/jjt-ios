@@ -16,6 +16,7 @@ func jjtShowToast(_ text: String) {
 /// 深底 #0C0C10 + 顶部鎏金发丝线 + 中央酒红渐变发布圆钮）
 struct MainTabView: View {
 
+    @EnvironmentObject private var appState: AppState
     @State private var selection = 0
     @State private var toast: String?
     @State private var showCreatePost = false
@@ -28,6 +29,8 @@ struct MainTabView: View {
     enum DeepLinkTarget: Identifiable {
         case wheel, activity(Int64), post(Int64), friend(Int64), group(String), pageant, article(Int64)
         case groupEvent(Int64)
+        /// 心愿：带 id 打开详情，nil 打开心愿墙首页
+        case wish(Int64?)
         var id: String {
             switch self {
             case .wheel: return "wheel"
@@ -38,6 +41,7 @@ struct MainTabView: View {
             case .pageant: return "pageant"
             case .article(let aid): return "article_\(aid)"
             case .groupEvent(let eid): return "group_event_\(eid)"
+            case .wish(let id): return "wish_\(id ?? 0)"
             }
         }
     }
@@ -80,6 +84,15 @@ struct MainTabView: View {
             _ = try? await TaskAPI.dailyActive()
             whisper.start()
         }
+        // 外部深链暂存消费：冷启动/登录完成进入主界面时消费（onAppear），热启动由 AppState 变更触发
+        .onAppear {
+            consumePendingWishDeepLink()
+        }
+        .onChange(of: appState.pendingWishDeepLink) { _, newValue in
+            if let pending = newValue {
+                consumePendingWishDeepLink(pending)
+            }
+        }
         // 运营弹窗/banner DeepLink 统一跳转
         .onReceive(NotificationCenter.default.publisher(for: .jjtDeepLink)) { note in
             guard let obj = note.object as? [String: Any], let t = obj["t"] as? String else { return }
@@ -104,6 +117,15 @@ struct MainTabView: View {
                 } else {
                     showToast("组局链接无效")
                 }
+            case "wish":
+                switch WishShareLogic.resolvePayload(obj) {
+                case .home:
+                    deepLink = .wish(nil)
+                case .detail(let id):
+                    deepLink = .wish(id)
+                case .invalid:
+                    showToast(WishShareLogic.INVALID_LINK_NOTICE)
+                }
             default:
                 showToast("敬请期待")
             }
@@ -118,6 +140,7 @@ struct MainTabView: View {
             case .pageant: PageantHomeView()
             case .article(let aid): ArticleView(articleId: aid)
             case .groupEvent(let eid): GroupEventDetailView(eventId: eid)
+            case .wish(let id): WishView(initialView: .all, initialWishId: id)
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .jjtSwitchTab)) { note in
@@ -139,6 +162,13 @@ struct MainTabView: View {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             await MainActor.run { withAnimation { toast = nil } }
         }
+    }
+
+    /// 消费 AppState 暂存的外部心愿深链：清 pending 并打开对应心愿详情
+    private func consumePendingWishDeepLink(_ pending: PendingWishDeepLink? = nil) {
+        guard let target = pending ?? appState.pendingWishDeepLink else { return }
+        appState.pendingWishDeepLink = nil
+        deepLink = .wish(target.wishId)
     }
 
     // MARK: - 自定义导航条

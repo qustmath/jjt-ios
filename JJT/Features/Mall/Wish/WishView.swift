@@ -21,6 +21,7 @@ struct WishView: View {
     @State private var rechargeRoute: WishRechargeRoute?
     @State private var rechargeOriginWishId: Int64?
     @State private var orderRoute: WishOrderRoute?
+    @State private var shareWish: WishInfo?
 
     init(
         initialView: WishViewMode = .all,
@@ -109,6 +110,14 @@ struct WishView: View {
                     onDismiss: { vm.dismissConfirm() },
                     onConfirm: { vm.confirmAction() }
                 )
+            }
+
+            if let sharingWish = shareWish {
+                WishShareSheet(
+                    wish: sharingWish,
+                    onClose: { shareWish = nil }
+                )
+                .id(sharingWish.id)
             }
 
             toastOverlay
@@ -256,7 +265,7 @@ struct WishView: View {
         if let handler = onShareClick {
             handler(wish)
         } else {
-            showToast("分享功能即将开放")
+            shareWish = wish
         }
     }
 

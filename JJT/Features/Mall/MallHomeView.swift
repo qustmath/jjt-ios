@@ -540,6 +540,15 @@ struct MallHomeView: View {
             } else {
                 showToast("组局链接无效")
             }
+        case "wish":
+            switch WishShareLogic.resolvePayload(obj) {
+            case .home:
+                bannerDeepLink = .wish(nil)
+            case .detail(let id):
+                bannerDeepLink = .wish(id)
+            case .invalid:
+                showToast(WishShareLogic.INVALID_LINK_NOTICE)
+            }
         default:
             showToast("敬请期待")
         }
@@ -570,6 +579,8 @@ struct MallHomeView: View {
             ArticleView(articleId: aid)
         case .groupEvent(let eid):
             GroupEventDetailView(eventId: eid)
+        case .wish(let id):
+            WishView(initialView: .all, initialWishId: id)
         }
     }
 
