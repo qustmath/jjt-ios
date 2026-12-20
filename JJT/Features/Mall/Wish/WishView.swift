@@ -22,6 +22,7 @@ struct WishView: View {
     @State private var rechargeOriginWishId: Int64?
     @State private var orderRoute: WishOrderRoute?
     @State private var shareWish: WishInfo?
+    @State private var chatRoute: WishChatRoute?
 
     init(
         initialView: WishViewMode = .all,
@@ -133,6 +134,12 @@ struct WishView: View {
             showToast(newMessage)
             vm.clearMessage()
         }
+        // 回应支付成功：单次消费后跳转与发起人私聊（对齐安卓 WishScreen completedEvent → onChatClick）
+        .onChange(of: vm.completedChatOwnerUserId) { _, ownerUserId in
+            guard let ownerUserId, ownerUserId > 0 else { return }
+            vm.consumeCompletedChatTarget()
+            chatRoute = WishChatRoute(ownerUserId: ownerUserId)
+        }
         .fullScreenCover(item: $createRoute, onDismiss: {
             if suppressCreateDismissRefresh {
                 suppressCreateDismissRefresh = false
@@ -180,6 +187,9 @@ struct WishView: View {
             }
         }) { route in
             OrderDetailView(orderId: route.orderId)
+        }
+        .fullScreenCover(item: $chatRoute) { route in
+            ChatView(peerId: String(route.ownerUserId), isGroup: false, title: nil)
         }
     }
 
@@ -310,6 +320,11 @@ private struct WishRechargeRoute: Identifiable {
 private struct WishOrderRoute: Identifiable {
     let id = UUID()
     let orderId: Int64
+}
+
+private struct WishChatRoute: Identifiable {
+    let id = UUID()
+    let ownerUserId: Int64
 }
 
 // MARK: - 公开心愿墙

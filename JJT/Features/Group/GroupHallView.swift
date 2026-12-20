@@ -71,9 +71,7 @@ struct GroupHallView: View {
     private var topBar: some View {
         HStack {
             Button { dismiss() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.7))
+                LucideIcon(name: "ic_lucide_chevron_left", size: 16, color: .white.opacity(0.7))
                     .frame(width: 40, height: 40)
                     .background(Color.white.opacity(0.05))
                     .clipShape(Circle())
@@ -98,9 +96,7 @@ struct GroupHallView: View {
     private var searchAndCreateRow: some View {
         HStack(spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Noir.gold)
+                LucideIcon(name: "ic_lucide_search", size: 14, color: Noir.gold)
                 TextField("", text: Binding(
                     get: { vm.keyword },
                     set: { vm.setKeyword($0) }
@@ -126,9 +122,7 @@ struct GroupHallView: View {
             .overlay(Capsule().stroke(jjtColor(0x7D1B30, opacity: 0.65), lineWidth: 1))
 
             Button { showCreateGroup = true } label: {
-                Image(systemName: "plus")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(jjtColor(0xE8CF9A))
+                LucideIcon(name: "ic_lucide_plus", size: 17, color: jjtColor(0xE8CF9A))
                     .frame(width: 44, height: 44)
                     .background(jjtColor(0x8B0A1E, opacity: 0.35))
                     .clipShape(Circle())
@@ -286,9 +280,7 @@ struct GroupHallView: View {
             Spacer().frame(height: 12)
             HStack(spacing: 0) {
                 HStack(spacing: 5) {
-                    Image(systemName: "person.2")
-                        .font(.system(size: 11))
-                        .foregroundStyle(jjtColor(0xC6A17F))
+                    LucideIcon(name: "ic_lucide_users", size: 11, color: jjtColor(0xC6A17F))
                     Text("\(group.memberCount ?? 0) 名成员")
                         .font(.system(size: 11))
                         .foregroundStyle(jjtColor(0xC6A17F))

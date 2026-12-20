@@ -36,9 +36,7 @@ struct InteractionInboxView: View {
             Button {
                 if let onBack { onBack() } else { dismiss() }
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.7))
+                LucideIcon(name: "ic_lucide_chevron_left", size: 16, color: Color.white.opacity(0.7))
                     .frame(width: 40, height: 40)
                     .background(Color.white.opacity(0.05))
                     .clipShape(Circle())
@@ -107,9 +105,7 @@ struct InteractionInboxView: View {
                                     Text("查看帖子与全部互动")
                                         .font(.system(size: 12))
                                         .foregroundStyle(jjtColor(0xF7E3EA))
-                                    Image(systemName: "arrow.up.right")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(jjtColor(0xF7E3EA))
+                                    LucideIcon(name: "ic_lucide_arrow_up_right", size: 11, color: jjtColor(0xF7E3EA))
                                 }
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 12)
@@ -295,9 +291,7 @@ private struct InteractionPostCard: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Image(systemName: "chevron.right")
-                .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.25))
+            LucideIcon(name: "ic_lucide_chevron_right", size: 13, color: Color.white.opacity(0.25))
         }
         .padding(12)
         .background(Color.white.opacity(0.03))
@@ -337,10 +331,10 @@ private struct InteractionEventRow: View {
 
     private var actionIcon: String {
         switch event.item.type ?? "" {
-        case "like": return "heart"
-        case "favorite": return "bookmark"
-        case "share": return "square.and.arrow.up"
-        default: return "message"
+        case "like": return "ic_lucide_heart"
+        case "favorite": return "ic_lucide_bookmark"
+        case "share": return "ic_lucide_share_2"
+        default: return "ic_lucide_message_circle"
         }
     }
 
@@ -414,9 +408,7 @@ private struct InteractionEventRow: View {
 
             Spacer().frame(width: 8)
 
-            Image(systemName: actionIcon)
-                .font(.system(size: 15, weight: .medium))
-                .foregroundStyle(jjtColor(0xFF8FA6))
+            LucideIcon(name: actionIcon, size: 15, color: jjtColor(0xFF8FA6))
                 .padding(.top, 2)
         }
         .padding(.vertical, 2)

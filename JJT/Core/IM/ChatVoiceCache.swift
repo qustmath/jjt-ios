@@ -152,7 +152,6 @@ final class ChatVoiceCache {
 
     private func failDownload(msgId: String, temp: URL, code: Int, desc: String?) {
         try? FileManager.default.removeItem(at: temp)
-        print("[ChatVoice] download failed code=\(code) desc=\(desc ?? "") msgId=\(msgId)")
         lock.lock()
         let waiters = pending.removeValue(forKey: msgId)
         lock.unlock()

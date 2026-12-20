@@ -172,6 +172,20 @@ struct FengwujiStoreCard: Decodable {
     let cover: String?
     let count: Int64?
     let lastSuccessAt: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case cityCode, cityName, cover, count, lastSuccessAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        cityCode = try c.decodeIfPresent(Int.self, forKey: .cityCode)
+        cityName = try c.decodeIfPresent(String.self, forKey: .cityName)
+        cover = try c.decodeIfPresent(String.self, forKey: .cover)
+        count = try c.decodeIfPresent(Int64.self, forKey: .count)
+        // lastSuccessAt 后端 LocalDateTime 无 @JsonFormat → 毫秒时间戳数字，需宽容解码
+        lastSuccessAt = try c.decodeLenientString(forKey: .lastSuccessAt)
+    }
 }
 
 struct FengwujiKnowledgeModule: Decodable {
@@ -186,6 +200,20 @@ struct FengwujiKnowledgeCard: Decodable {
     let cover: String?
     let teacherName: String?
     let unlockTime: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case courseId, name, cover, teacherName, unlockTime
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        courseId = try c.decodeIfPresent(Int64.self, forKey: .courseId)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        cover = try c.decodeIfPresent(String.self, forKey: .cover)
+        teacherName = try c.decodeIfPresent(String.self, forKey: .teacherName)
+        // unlockTime 后端 LocalDateTime 无 @JsonFormat → 毫秒时间戳数字，需宽容解码
+        unlockTime = try c.decodeLenientString(forKey: .unlockTime)
+    }
 }
 
 struct FengwujiOrderModule: Decodable {
@@ -200,6 +228,20 @@ struct FengwujiOrderCard: Decodable {
     let picUrl: String?
     let count: Int?
     let verifyDate: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case spuId, spuName, picUrl, count, verifyDate
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        spuId = try c.decodeIfPresent(Int64.self, forKey: .spuId)
+        spuName = try c.decodeIfPresent(String.self, forKey: .spuName)
+        picUrl = try c.decodeIfPresent(String.self, forKey: .picUrl)
+        count = try c.decodeIfPresent(Int.self, forKey: .count)
+        // verifyDate 后端 LocalDateTime 无 @JsonFormat → 毫秒时间戳数字，需宽容解码
+        verifyDate = try c.decodeLenientString(forKey: .verifyDate)
+    }
 }
 
 struct FengwujiBadgeModule: Decodable {
@@ -225,6 +267,24 @@ struct FengwujiBadgeCard: Decodable {
     let stage: Int?
     let owned: Bool?
     let acquiredAt: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case badgeId, windGroup, name, icon, rarity, stages, stage, owned, acquiredAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        badgeId = try c.decodeIfPresent(Int64.self, forKey: .badgeId)
+        windGroup = try c.decodeIfPresent(String.self, forKey: .windGroup)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        icon = try c.decodeIfPresent(String.self, forKey: .icon)
+        rarity = try c.decodeIfPresent(String.self, forKey: .rarity)
+        stages = try c.decodeIfPresent(Int.self, forKey: .stages)
+        stage = try c.decodeIfPresent(Int.self, forKey: .stage)
+        owned = try c.decodeIfPresent(Bool.self, forKey: .owned)
+        // acquiredAt 后端 LocalDateTime 无 @JsonFormat → 毫秒时间戳数字，需宽容解码
+        acquiredAt = try c.decodeLenientString(forKey: .acquiredAt)
+    }
 }
 
 struct FengwujiQuizModule: Decodable {
@@ -239,6 +299,35 @@ struct FengwujiQuizCard: Decodable {
     let label: String?
     let visible: Bool?
     let updatedAt: String?
+
+    private enum CodingKeys: String, CodingKey {
+        case quizId, name, label, visible, updatedAt
+    }
+
+    /// 显式保留成员构造（自定义 init(from:) 会抑制合成成员构造，本文件 withQuizVisible 依赖）
+    init(
+        quizId: Int64?,
+        name: String?,
+        label: String?,
+        visible: Bool?,
+        updatedAt: String?
+    ) {
+        self.quizId = quizId
+        self.name = name
+        self.label = label
+        self.visible = visible
+        self.updatedAt = updatedAt
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        quizId = try c.decodeIfPresent(Int64.self, forKey: .quizId)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        label = try c.decodeIfPresent(String.self, forKey: .label)
+        visible = try c.decodeIfPresent(Bool.self, forKey: .visible)
+        // updatedAt 后端 LocalDateTime 无 @JsonFormat → 毫秒时间戳数字，需宽容解码
+        updatedAt = try c.decodeLenientString(forKey: .updatedAt)
+    }
 }
 
 // MARK: - 风物集快照本地更新（票 37；对齐安卓 FengwujiResp.withQuizVisible）

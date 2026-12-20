@@ -46,6 +46,8 @@ struct WishUiState {
 final class WishViewModel: ObservableObject {
 
     @Published private(set) var state: WishUiState
+    /// 回应支付成功后一次性跳转发起人私聊的 ownerUserId（对齐安卓 WishCompletionEvent；消费后清空）
+    @Published private(set) var completedChatOwnerUserId: Int64?
 
     private var initialized = false
     private var wallTask: Task<Void, Never>?
@@ -432,9 +434,15 @@ final class WishViewModel: ObservableObject {
                     }
                 }
                 if Task.isCancelled || seq != self.paymentSubmitSeq { return }
+                let previousDetail = self.state.detail
                 self.state.payment = WishPaymentState()
                 if let confirmedDetail = latest {
                     self.state.detail = confirmedDetail
+                }
+                // 成功后设置一次性跳转事件（仅 ownerUserId > 0 跳发起人私聊，对齐安卓；失败/取消不设置）
+                if let target = response.ownerUserId ?? latest?.ownerUserId ?? previousDetail?.ownerUserId,
+                   target > 0 {
+                    self.completedChatOwnerUserId = target
                 }
                 self.refreshAfterPaymentStateChanged()
             } catch {
@@ -504,6 +512,11 @@ final class WishViewModel: ObservableObject {
         if state.view != .mine && state.myPageNo > 0 {
             loadMy(reset: true)
         }
+    }
+
+    /// 单次消费支付成功后的私聊跳转事件（避免重复跳转）
+    func consumeCompletedChatTarget() {
+        completedChatOwnerUserId = nil
     }
 
     private func resetPaymentState() {

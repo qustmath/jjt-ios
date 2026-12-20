@@ -96,9 +96,7 @@ struct NotificationScreen: View {
             Button {
                 if let onBack { onBack() } else { dismiss() }
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.7))
+                LucideIcon(name: "ic_lucide_chevron_left", size: 16, color: Color.white.opacity(0.7))
                     .frame(width: 42, height: 42)
                     .background(Color.white.opacity(0.045))
                     .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -190,7 +188,7 @@ struct NotificationScreen: View {
                 title: "互动消息",
                 preview: latestInteraction ?? "帖子点赞、评论与收藏",
                 accent: jjtColor(0xFF7598),
-                icon: "heart",
+                icon: "ic_lucide_heart",
                 unread: Int(vm.byCategory["post"] ?? 0),
                 wineBackdrop: true
             ) {
@@ -202,7 +200,7 @@ struct NotificationScreen: View {
                     title: "官方消息",
                     preview: latestOfficial ?? "官方后台主动通知",
                     accent: jjtColor(0x8FCDF2),
-                    icon: "checkmark.shield",
+                    icon: "ic_lucide_shield_check",
                     unread: Int(vm.byCategory["official"] ?? 0)
                 ) {
                     showOfficial = true
@@ -427,9 +425,7 @@ private struct InboxFeatureCard: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 15).fill(accent.opacity(0.11))
                 RoundedRectangle(cornerRadius: 15).stroke(accent.opacity(0.25), lineWidth: 1)
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(accent)
+                LucideIcon(name: icon, size: 17, color: accent)
             }
             .frame(width: 45, height: 45)
 
@@ -452,9 +448,7 @@ private struct InboxFeatureCard: View {
             if unread > 0 {
                 CountBadge(count: unread, background: jjtColor(0xD01F3E))
             } else {
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.25))
+                LucideIcon(name: "ic_lucide_chevron_right", size: 13, color: Color.white.opacity(0.25))
             }
         }
         .padding(.horizontal, 13)
@@ -489,13 +483,13 @@ private struct NotificationRow: View {
 
     private var icon: String {
         switch item.category ?? "" {
-        case "post": return "heart"
-        case "group_event": return "party.popper"
-        case "mall": return "bag"
-        case "message": return "message"
-        case "activity": return "sparkles"
-        case "square": return "star"
-        default: return "checkmark.shield"
+        case "post": return "ic_lucide_heart"
+        case "group_event": return "ic_lucide_party_popper"
+        case "mall": return "ic_lucide_shopping_bag"
+        case "message": return "ic_lucide_messages_square"
+        case "activity": return "ic_lucide_sparkles"
+        case "square": return "ic_lucide_star"
+        default: return "ic_lucide_shield_check"
         }
     }
 
@@ -525,9 +519,7 @@ private struct NotificationRow: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 15).fill(accent.opacity(0.11))
                 RoundedRectangle(cornerRadius: 15).stroke(accent.opacity(0.25), lineWidth: 1)
-                Image(systemName: icon)
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(accent)
+                LucideIcon(name: icon, size: 17, color: accent)
             }
             .frame(width: 45, height: 45)
 
@@ -562,9 +554,7 @@ private struct NotificationRow: View {
                 Text(formatNotifyTime(item.createTime))
                     .font(.system(size: 9))
                     .foregroundStyle(Color.white.opacity(0.3))
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.25))
+                LucideIcon(name: "ic_lucide_chevron_right", size: 13, color: Color.white.opacity(0.25))
             }
         }
         .padding(.horizontal, 12)

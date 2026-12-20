@@ -114,9 +114,7 @@ struct CreateGroupView: View {
             Button {
                 if let onBack { onBack() } else { dismiss() }
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Noir.goldLight)
+                LucideIcon(name: "ic_lucide_chevron_left", size: 16, color: Noir.goldLight)
                     .frame(width: 36, height: 36)
                     .background(jjtColor(0x2B111B))
                     .clipShape(Circle())
@@ -151,9 +149,7 @@ struct CreateGroupView: View {
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
                                 .strokeBorder(Noir.gold.opacity(0.4),
                                               style: StrokeStyle(lineWidth: 1, dash: [6, 5]))
-                            Image(systemName: "photo.badge.plus")
-                                .font(.system(size: 24))
-                                .foregroundStyle(Noir.gold)
+                            LucideIcon(name: "ic_lucide_image_plus", size: 24, color: Noir.gold)
                         }
                         .frame(width: 56, height: 56)
                         Spacer().frame(height: 12)
@@ -168,9 +164,7 @@ struct CreateGroupView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 HStack(spacing: 6) {
-                    Image(systemName: "photo.badge.plus")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Noir.goldLight)
+                    LucideIcon(name: "ic_lucide_image_plus", size: 12, color: Noir.goldLight)
                     Text(vm.uploadingCover ? "上传中…" : (vm.coverImage.isEmpty ? "选择图片" : "更换封面"))
                         .font(.system(size: 11))
                         .foregroundStyle(jjtColor(0xEAD7AA))
@@ -349,9 +343,7 @@ struct CreateGroupView: View {
             vm.create()
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: "plus")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(jjtColor(0x2A1C06))
+                LucideIcon(name: "ic_lucide_plus", size: 16, color: jjtColor(0x2A1C06))
                 Text("创建并进入群聊")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(jjtColor(0x2A1C06))

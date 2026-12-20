@@ -52,9 +52,7 @@ struct OfficialInboxView: View {
             Button {
                 if let onBack { onBack() } else { dismiss() }
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 17, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.75))
+                LucideIcon(name: "ic_lucide_chevron_left", size: 17, color: Color.white.opacity(0.75))
                     .frame(width: 40, height: 40)
                     .background(Color.white.opacity(0.045))
                     .clipShape(RoundedRectangle(cornerRadius: 14))
@@ -67,9 +65,7 @@ struct OfficialInboxView: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 13).fill(jjtColor(0x5BAED7, opacity: 0x1F / 255))
                 RoundedRectangle(cornerRadius: 13).stroke(jjtColor(0x79C8EF, opacity: 0x3B / 255), lineWidth: 1)
-                Image(systemName: "checkmark.shield")
-                    .font(.system(size: 18, weight: .medium))
-                    .foregroundStyle(jjtColor(0xA4DDF8))
+                LucideIcon(name: "ic_lucide_shield_check", size: 18, color: jjtColor(0xA4DDF8))
             }
             .frame(width: 39, height: 39)
 
@@ -80,9 +76,7 @@ struct OfficialInboxView: View {
                     .font(.system(size: 18, weight: .bold))
                     .foregroundStyle(Noir.ivory)
                 HStack(spacing: 3) {
-                    Image(systemName: "checkmark.seal")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(jjtColor(0x8FC9E2))
+                    LucideIcon(name: "ic_lucide_badge_check", size: 10, color: jjtColor(0x8FC9E2))
                     Text("荆棘兔官方认证")
                         .font(.system(size: 9))
                         .foregroundStyle(jjtColor(0x8FC9E2))
@@ -109,9 +103,7 @@ struct OfficialInboxView: View {
 
     private var channelRow: some View {
         HStack(spacing: 0) {
-            Image(systemName: "bell")
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Color.white.opacity(0.43))
+            LucideIcon(name: "ic_lucide_bell_ring", size: 12, color: Color.white.opacity(0.43))
             Spacer().frame(width: 5)
             Text("官方后台主动通知")
                 .font(.system(size: 10))
@@ -309,11 +301,11 @@ private struct OfficialMessageRow: View {
 
     private var kindIcon: String {
         switch message.kind {
-        case "邀请奖励": return "gift"
-        case "账号安全": return "exclamationmark.shield"
-        case "活动通知": return "sparkles"
-        case "权益通知": return "checkmark.seal"
-        default: return "megaphone"
+        case "邀请奖励": return "ic_lucide_gift"
+        case "账号安全": return "ic_lucide_shield_alert"
+        case "活动通知": return "ic_lucide_sparkles"
+        case "权益通知": return "ic_lucide_badge_check"
+        default: return "ic_lucide_megaphone"
         }
     }
 
@@ -322,9 +314,7 @@ private struct OfficialMessageRow: View {
             ZStack {
                 RoundedRectangle(cornerRadius: 11).fill(jjtColor(0x18232B))
                 RoundedRectangle(cornerRadius: 11).stroke(jjtColor(0x7ECBF6, opacity: 0x33 / 255), lineWidth: 1)
-                Image(systemName: "checkmark.shield")
-                    .font(.system(size: 15, weight: .medium))
-                    .foregroundStyle(jjtColor(0x9DD8FF))
+                LucideIcon(name: "ic_lucide_shield_check", size: 15, color: jjtColor(0x9DD8FF))
             }
             .frame(width: 31, height: 31)
             .padding(.top, 3)
@@ -333,9 +323,11 @@ private struct OfficialMessageRow: View {
 
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
-                    Image(systemName: kindIcon)
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(message.important ? jjtColor(0xFFABC1) : jjtColor(0xA7D9EF))
+                    LucideIcon(
+                        name: kindIcon,
+                        size: 11,
+                        color: message.important ? jjtColor(0xFFABC1) : jjtColor(0xA7D9EF)
+                    )
                     Spacer().frame(width: 5)
                     Text(message.kind)
                         .font(.system(size: 10))
@@ -390,8 +382,11 @@ private struct OfficialMessageRow: View {
                                 HStack(spacing: 4) {
                                     Text(actionLabel)
                                         .font(.system(size: 10))
-                                    Image(systemName: "arrow.up.right")
-                                        .font(.system(size: 10, weight: .semibold))
+                                    LucideIcon(
+                                        name: "ic_lucide_arrow_up_right",
+                                        size: 10,
+                                        color: message.important ? jjtColor(0xF7E3EA) : jjtColor(0xC6DCE7)
+                                    )
                                 }
                                 .foregroundStyle(
                                     message.important ? jjtColor(0xF7E3EA) : jjtColor(0xC6DCE7)
@@ -499,9 +494,7 @@ private struct OfficialContactSection: View {
                         ZStack {
                             RoundedRectangle(cornerRadius: 12).fill(jjtColor(0x5BAED7, opacity: 0x1F / 255))
                             RoundedRectangle(cornerRadius: 12).stroke(jjtColor(0x79C8EF, opacity: 0x3B / 255), lineWidth: 1)
-                            Image(systemName: "checkmark.shield")
-                                .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(jjtColor(0xA4DDF8))
+                            LucideIcon(name: "ic_lucide_shield_check", size: 16, color: jjtColor(0xA4DDF8))
                         }
                         .frame(width: 40, height: 40)
 
@@ -517,9 +510,7 @@ private struct OfficialContactSection: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
 
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.25))
+                        LucideIcon(name: "ic_lucide_chevron_right", size: 13, color: Color.white.opacity(0.25))
                     }
                     .padding(.horizontal, 12)
                     .padding(.vertical, 12)

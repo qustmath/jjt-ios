@@ -172,9 +172,7 @@ struct ConversationListView: View {
                 showContacts = true
             } label: {
                 HStack(spacing: 0) {
-                    Image(systemName: "person.crop.circle")
-                        .font(.system(size: 15))
-                        .foregroundStyle(Noir.goldLight)
+                    LucideIcon(name: "ic_lucide_user_round", size: 15, color: Noir.goldLight)
                     Spacer().frame(width: 5)
                     Text("圈友")
                         .font(.system(size: 12))
@@ -354,11 +352,11 @@ struct ConversationListView: View {
 
     private var categoryCardsBlock: some View {
         VStack(spacing: 7) {
-            categoryCard(.system, list: vm.system, icon: "headphones",
+            categoryCard(.system, list: vm.system, icon: "ic_lucide_headset",
                          extraUnread: Int(vm.notificationUnread))
-            categoryCard(.greeted, list: vm.greeted, icon: "hand.wave")
-            categoryCard(.groups, list: vm.groups, icon: "bubble.left.and.bubble.right")
-            categoryCard(.parties, list: vm.parties, icon: "party.popper")
+            categoryCard(.greeted, list: vm.greeted, icon: "ic_lucide_hand")
+            categoryCard(.groups, list: vm.groups, icon: "ic_lucide_messages_square")
+            categoryCard(.parties, list: vm.parties, icon: "ic_lucide_party_popper")
         }
         .frame(maxWidth: .infinity)
     }
@@ -392,9 +390,7 @@ struct ConversationListView: View {
                         .fill(style.accent.opacity(0.18))
                         .overlay(RoundedRectangle(cornerRadius: 13, style: .continuous)
                             .stroke(style.accent.opacity(0.32), lineWidth: 1))
-                    Image(systemName: icon)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(style.accent)
+                    LucideIcon(name: icon, size: 16, color: style.accent)
                 }
                 .frame(width: 36, height: 40)
                 Spacer().frame(width: 11)
@@ -416,9 +412,7 @@ struct ConversationListView: View {
                         // 数字角标一律走 CountBadge：固定宽高 + Circle，别用 padding 撑（会撑成椭圆）
                         CountBadge(count: unread, background: compColor(0xFFC92543))
                     } else {
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 12, weight: .medium))
-                            .foregroundStyle(Color.white.opacity(0.23))
+                        LucideIcon(name: "ic_lucide_chevron_right", size: 12, color: Color.white.opacity(0.23))
                     }
                     Spacer(minLength: 0)
                     if !list.isEmpty {
@@ -639,9 +633,7 @@ struct ConversationListView: View {
                 Button {
                     subPage = nil
                 } label: {
-                    Image(systemName: "chevron.left")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.7))
+                    LucideIcon(name: "ic_lucide_chevron_left", size: 16, color: Color.white.opacity(0.7))
                         .frame(width: 40, height: 40)
                         .background(Color.white.opacity(0.05))
                         .clipShape(Circle())
@@ -740,13 +732,13 @@ struct ConversationListView: View {
                     .foregroundStyle(Noir.ivory)
                     .lineLimit(1)
                     .padding(.bottom, 10)
-                menuActionRow(icon: "bell", label: "标为未读", danger: false) {
+                menuActionRow(icon: "ic_lucide_bell", label: "标为未读", danger: false) {
                     vm.markUnread(conv)
                     menuTarget = nil
                     jjtShowToast("已标为未读")
                 }
                 menuActionRow(
-                    icon: "pin",
+                    icon: "ic_lucide_pin",
                     label: conv.isPinned ? "取消置顶该聊天" : "置顶该聊天",
                     danger: false
                 ) {
@@ -756,12 +748,12 @@ struct ConversationListView: View {
                     jjtShowToast(wasPinned ? "已取消置顶" : "已置顶该聊天")
                 }
                 if !conv.isOfficial {
-                    menuActionRow(icon: "eye.slash", label: "不显示该聊天", danger: false) {
+                    menuActionRow(icon: "ic_lucide_eye_off", label: "不显示该聊天", danger: false) {
                         vm.hideConversation(conv)
                         menuTarget = nil
                         jjtShowToast("已不显示该聊天")
                     }
-                    menuActionRow(icon: "trash", label: "删除该聊天", danger: true) {
+                    menuActionRow(icon: "ic_lucide_trash_2", label: "删除该聊天", danger: true) {
                         menuTarget = nil
                         menuDeleteTarget = conv
                     }
@@ -797,9 +789,7 @@ struct ConversationListView: View {
     ) -> some View {
         Button(action: action) {
             HStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 15))
-                    .foregroundStyle(danger ? Noir.crimsonHot : Noir.gold)
+                LucideIcon(name: icon, size: 15, color: danger ? Noir.crimsonHot : Noir.gold)
                     .frame(width: 18)
                 Text(label)
                     .font(.system(size: 13))
@@ -1056,9 +1046,7 @@ private struct ConversationRowView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 0) {
                     if conv.isPinned {
-                        Image(systemName: "pin.fill")
-                            .font(.system(size: 9))
-                            .foregroundStyle(Noir.gold)
+                        LucideIcon(name: "ic_lucide_pin", size: 9, color: Noir.gold)
                         Spacer().frame(width: 4)
                     }
                     Text(conv.showName)
@@ -1113,9 +1101,7 @@ private struct ConversationRowView: View {
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(compColor(0xFFEE6D83))
                 } else {
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(Color.white.opacity(0.25))
+                    LucideIcon(name: "ic_lucide_chevron_right", size: 12, color: Color.white.opacity(0.25))
                 }
             }
         }
@@ -1217,9 +1203,7 @@ private struct GreetedCardView: View {
                     .foregroundStyle(Color.white.opacity(0.75))
                     .lineLimit(2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(Color.white.opacity(0.25))
+                LucideIcon(name: "ic_lucide_chevron_right", size: 14, color: Color.white.opacity(0.25))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)

@@ -98,9 +98,7 @@ struct ContactsView: View {
             Button {
                 if let onBack { onBack() } else { dismiss() }
             } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.7))
+                LucideIcon(name: "ic_lucide_chevron_left", size: 16, color: .white.opacity(0.7))
                     .frame(width: 40, height: 40)
                     .background(Color.white.opacity(0.05))
                     .clipShape(Circle())
@@ -162,7 +160,7 @@ struct ContactsView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     // 星标圈友
                     if !vm.starred.isEmpty {
-                        sectionHeader(icon: "star.fill", title: "星标好友", color: Noir.gold, hint: "")
+                        sectionHeader(icon: "ic_lucide_star", title: "星标好友", color: Noir.gold, hint: "")
                         ForEach(vm.starred) { user in
                             contactRow(user, showDays: false)
                         }
@@ -170,7 +168,7 @@ struct ContactsView: View {
                     // 亲密度好友
                     if !vm.intimate.isEmpty {
                         sectionHeader(
-                            icon: "flame.fill",
+                            icon: "ic_lucide_flame",
                             title: "亲密度好友",
                             color: Color(red: 0xFF/255, green: 0x9A/255, blue: 0x68/255),
                             hint: "荆棘之火"
@@ -199,11 +197,7 @@ struct ContactsView: View {
 
     private func sectionHeader(icon: String, title: String, color: Color, hint: String) -> some View {
         HStack(spacing: 6) {
-            Image(systemName: icon)
-                .resizable()
-                .scaledToFit()
-                .frame(width: 13, height: 13)
-                .foregroundStyle(color)
+            LucideIcon(name: icon, size: 13, color: color)
             Text(title)
                 .font(.system(size: 12, weight: .semibold))
                 .foregroundStyle(color)
@@ -328,11 +322,7 @@ struct ContactsView: View {
     private func daysPill(_ days: Int) -> some View {
         let flameColor = Color(red: 0xFF/255, green: 0x9A/255, blue: 0x68/255)
         return HStack(spacing: 0) {
-            Image(systemName: "flame.fill")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 12, height: 12)
-                .foregroundStyle(flameColor)
+            LucideIcon(name: "ic_lucide_flame", size: 12, color: flameColor)
             Spacer().frame(width: 3)
             Text("\(days)")
                 .font(.system(size: 12, weight: .semibold))

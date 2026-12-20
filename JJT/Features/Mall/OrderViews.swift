@@ -161,6 +161,17 @@ struct ExpressTrack: Decodable, Identifiable {
     let time: String?
     let content: String?
     var id: String { (time ?? "") + (content ?? "") }
+
+    private enum CodingKeys: String, CodingKey {
+        case time, content
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        // time 后端 LocalDateTime 无 @JsonFormat → 毫秒时间戳数字，需宽容解码（与风物集同机理）
+        time = try c.decodeLenientString(forKey: .time)
+        content = try c.decodeIfPresent(String.self, forKey: .content)
+    }
 }
 
 /// 订单状态文案（对齐 yudao TradeOrderStatusEnum）

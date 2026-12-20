@@ -309,8 +309,10 @@ struct AcademyCoursePlayerView: View {
                 .buttonStyle(.plain)
 
                 Button {
+                    // lessonId=0 后端按整套包价扣款；lesson.id 缺失/非法时不发请求（对齐安卓非空 lesson.id）
+                    guard let lessonId = item.lesson?.id, lessonId > 0 else { return }
                     payGuard.require { pwd in
-                        try await vm.unlock(lessonId: item.lesson?.id ?? 0, payPassword: pwd)
+                        try await vm.unlock(lessonId: lessonId, payPassword: pwd)
                     }
                 } label: {
                     Text("解锁")

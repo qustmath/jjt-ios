@@ -65,7 +65,6 @@ struct ChatView: View {
     @State private var showWishPicker = false
     @State private var wishDetailId: Int64?
     @State private var showWishCreate = false
-    @State private var showMall = false
     @State private var showCamera = false
     @State private var showCameraDenied = false
     @State private var activityOpenTarget: ActivityOpenTarget?
@@ -172,7 +171,8 @@ struct ChatView: View {
                 ImagePreviewViewer(images: [url], initialIndex: 0)
             }
         }
-        // 送礼面板（群聊带收礼人选择行；单聊固定收礼人）
+        // 送礼面板（加号「礼物」与收到单聊礼物卡点击回赠共用；群聊带收礼人选择行，单聊固定收礼人；
+        // 对齐安卓 ChatScreen onGiftClick → showGiftPanel）
         .sheet(isPresented: $showGiftPanel) {
             Group {
                 if isGroup {
@@ -253,10 +253,6 @@ struct ChatView: View {
             Button("取消", role: .cancel) {}
         } message: {
             Text("请在系统设置中允许「荆棘兔」使用相机")
-        }
-        // 加号「礼物」→ 商城（票 07 已验收口径；单聊收到礼物卡点击回赠仍走 showGiftPanel）
-        .fullScreenCover(isPresented: $showMall) {
-            MallHomeView()
         }
         // 活动卡片点击：选美 → 选美主页；组局 → 组局详情（对齐安卓 openChatActivity）
         .fullScreenCover(item: $activityOpenTarget) { target in
@@ -1509,7 +1505,7 @@ struct ChatView: View {
                         .font(.system(size: 24))
                         .foregroundStyle(Noir.crimsonHot)
                 },
-                action: { closePanelAndRun { showMall = true } }
+                action: { closePanelAndRun { showGiftPanel = true } }
             )
             functionPanelItem(
                 label: "活动",
