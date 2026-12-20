@@ -17,11 +17,14 @@ func jjtShowToast(_ text: String) {
 struct MainTabView: View {
 
     @EnvironmentObject private var appState: AppState
+    @Environment(\.scenePhase) private var scenePhase
     @State private var selection = 0
     @State private var toast: String?
     @State private var showCreatePost = false
     // 消息未读角标（activity 级单例；排除官方号，IM 推送实时刷新）
     @ObservedObject private var whisper = WhisperUnreadCenter.shared
+    // 首启功能指引运行态（触发条件 / 覆盖层显隐 / Tab 锁定 / 彩蛋避让）
+    @ObservedObject private var guide = GuideRuntime.shared
     // 运营弹窗 DeepLink 跳转目标
     @State private var deepLink: DeepLinkTarget?
 
@@ -58,6 +61,9 @@ struct MainTabView: View {
             .tabViewStyle(.page(indexDisplayMode: .never))
             // 底部留出导航条高度，内容不被遮挡
             .safeAreaInset(edge: .bottom, spacing: 0) { noirTabBar }
+            // 引导期间锁 Tab 横滑与下层点击/无障碍焦点，结束后恢复
+            .allowsHitTesting(!guide.active)
+            .accessibilityHidden(guide.active)
 
             if let toast {
                 VStack {
@@ -72,6 +78,16 @@ struct MainTabView: View {
                         .padding(.bottom, 120)
                         .transition(.opacity)
                 }
+                .accessibilityHidden(guide.active)
+            }
+
+            // 首启功能指引（在 TabView 之上、EggPopupHost 之下：彩蛋优先，出现时引导暂停隐藏）
+            if guide.active {
+                GuideTourView(
+                    uid: guide.activeUid,
+                    selection: $selection,
+                    paused: guidePaused
+                )
             }
 
             // 全局彩蛋弹窗（对齐安卓根部 EggPopup）
@@ -79,10 +95,16 @@ struct MainTabView: View {
 
             // 运营启动弹窗：产品决定关闭（2026-08，StartupPopupHost 保留文件备后续开启）
         }
+        .coordinateSpace(name: GuideCoordinateSpace.root)
         // 每日活跃上报（每日首次生效，对齐安卓启动调用）+ 消息未读角标启动
         .task {
             _ = try? await TaskAPI.dailyActive()
             whisper.start()
+        }
+        // 首启功能指引触发：条件满足后延迟约 600ms 二次确认，再启动（从 GuideStore 断点恢复）
+        .task(id: guideTriggerKey) {
+            let uid = guideTriggerKey.uid
+            await runGuideTrigger(uid: uid)
         }
         // 外部深链暂存消费：冷启动/登录完成进入主界面时消费（onAppear），热启动由 AppState 变更触发
         .onAppear {
@@ -144,6 +166,8 @@ struct MainTabView: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .jjtSwitchTab)) { note in
+            // 引导期间由引导驱动切 Tab，外部切换忽略以免打断当前步骤
+            guard !guide.active else { return }
             if let tag = note.object as? Int {
                 withAnimation { selection = tag }
             }
@@ -218,6 +242,71 @@ struct MainTabView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        // 底部「广场」Tab 锚点（功能指引第 1 步）
+        .guideAnchorIfPresent(index == 1 ? GuideSteps.anchorTabSquare : nil)
+    }
+
+    // MARK: - 首启功能指引触发
+
+    private var guideUid: Int64 {
+        TokenManager.shared.userId ?? 0
+    }
+
+    private var guidePaused: Bool {
+        scenePhase != .active
+            || !appState.isLoggedIn
+            || guide.eggVisible
+            || guide.startupPopupVisible
+            || deepLink != nil
+            || showCreatePost
+            || appState.pendingWishDeepLink != nil
+    }
+
+    private var guideTriggerKey: GuideTriggerKey {
+        GuideTriggerKey(
+            uid: guideUid,
+            isLoggedIn: appState.isLoggedIn,
+            selection: selection,
+            active: guide.active,
+            eggVisible: guide.eggVisible,
+            startupPopupVisible: guide.startupPopupVisible,
+            hasDeepLink: deepLink != nil,
+            showCreatePost: showCreatePost,
+            hasPendingWishDeepLink: appState.pendingWishDeepLink != nil,
+            sceneActive: scenePhase == .active
+        )
+    }
+
+    /// 触发判据只写一份：延迟前后各判一次，避免条件漂移。
+    private func canStartGuide(uid: Int64) -> Bool {
+        guard uid > 0, appState.isLoggedIn else { return false }
+        guard TokenManager.shared.userId == uid else { return false }
+        guard !guide.active, !GuideStore.isSeen(uid: uid) else { return false }
+        guard selection == 0 else { return false }
+        guard scenePhase == .active else { return false }
+        guard !guide.eggVisible, !guide.startupPopupVisible else { return false }
+        guard deepLink == nil, !showCreatePost, appState.pendingWishDeepLink == nil else { return false }
+        return true
+    }
+
+    @MainActor
+    private func runGuideTrigger(uid: Int64) async {
+        guard canStartGuide(uid: uid) else { return }
+        // 等首页布局与弹窗队列稳定
+        guard await GuideTiming.sleep(GuideTiming.startDelayNanoseconds) else { return }
+        var waitedForModal = false
+        while !Task.isCancelled {
+            guard canStartGuide(uid: uid) else { return }
+            if !GuideScreenMetrics.isCoverPresented { break }
+            waitedForModal = true
+            guard await GuideTiming.sleep(GuideTiming.modalRetryNanoseconds) else { return }
+        }
+        if waitedForModal {
+            // 子页面 fullScreenCover 刚关闭：再给布局一拍稳定时间
+            guard await GuideTiming.sleep(GuideTiming.modalRetryNanoseconds) else { return }
+        }
+        guard !Task.isCancelled, canStartGuide(uid: uid) else { return }
+        guide.start(uid: uid)
     }
 
     /// 中央发布按钮（酒红渐变圆钮）
@@ -240,6 +329,20 @@ struct MainTabView: View {
         }
         .buttonStyle(.plain)
     }
+}
+
+/// 功能指引触发输入快照（任一变化取消等待并重新判定）
+private struct GuideTriggerKey: Equatable {
+    let uid: Int64
+    let isLoggedIn: Bool
+    let selection: Int
+    let active: Bool
+    let eggVisible: Bool
+    let startupPopupVisible: Bool
+    let hasDeepLink: Bool
+    let showCreatePost: Bool
+    let hasPendingWishDeepLink: Bool
+    let sceneActive: Bool
 }
 
 /// 占位页（逐页迁移安卓功能时替换）

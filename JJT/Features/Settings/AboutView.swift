@@ -6,6 +6,9 @@ struct AboutView: View {
     var onBack: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @State private var versionTapCount = 0
+    @State private var lastVersionTapAt = Date.distantPast
+    @State private var showGuideResetAlert = false
 
     /// 版本 + build 号（如 1.0.0 (41)）：TestFlight 各包营销版本号相同，
     /// 只有 build 号能区分——反馈问题前以此页为准确认实际安装的包
@@ -30,6 +33,11 @@ struct AboutView: View {
             }
         }
         .jjtPageGestures()
+        .alert("提示", isPresented: $showGuideResetAlert) {
+            Button("知道了", role: .cancel) { }
+        } message: {
+            Text("已重置当前账号的功能指引")
+        }
     }
 
     // MARK: - 顶栏
@@ -91,10 +99,28 @@ struct AboutView: View {
                 .padding(.horizontal, 12)
                 .padding(.vertical, 4)
                 .overlay(Capsule().stroke(Noir.hairlineGold, lineWidth: 1))
+                .contentShape(Rectangle())
+                .onTapGesture { handleVersionTap() }
                 .padding(.top, 12)
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 36)
+    }
+
+    /// 调试入口：连点版本号 5 次清除当前 uid 引导状态（不改其它行为）
+    private func handleVersionTap() {
+        let now = Date()
+        if now.timeIntervalSince(lastVersionTapAt) > 2.0 {
+            versionTapCount = 0
+        }
+        lastVersionTapAt = now
+        versionTapCount += 1
+        guard versionTapCount >= 5 else { return }
+        versionTapCount = 0
+        let uid = TokenManager.shared.userId ?? 0
+        guard uid > 0 else { return }
+        GuideStore.reset(uid: uid)
+        showGuideResetAlert = true
     }
 
     // MARK: - 应用介绍

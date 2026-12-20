@@ -23,6 +23,8 @@ struct ConversationListView: View {
     @State private var menuTarget: ConversationItem?
     @State private var menuDeleteTarget: ConversationItem?
     @State private var swipeDeleteTarget: ConversationItem?
+    /// 功能指引第 2 步滚动请求去重（token）
+    @State private var scheduledGuideScrollToken = 0
 
     /// 跳转目标（fullScreenCover 用 Binding 呈现）
     struct ChatTarget {
@@ -43,7 +45,14 @@ struct ConversationListView: View {
                 actionMenuOverlay(conv)
             }
         }
-        .onAppear { vm.start() }
+        .onAppear {
+            vm.start()
+            handleGuideScrollRequest(GuideRuntime.shared.scrollRequest)
+        }
+        // 功能指引第 2 步：回卡片首页 + 滚顶
+        .onReceive(GuideRuntime.shared.$scrollRequest) { request in
+            handleGuideScrollRequest(request)
+        }
         .fullScreenCover(isPresented: Binding(
             get: { chatTarget != nil },
             set: { if !$0 { chatTarget = nil } }
@@ -225,63 +234,120 @@ struct ConversationListView: View {
         }
         let emptyHeight: CGFloat = onlyUnread ? 110 : 81
         let totalHeight: CGFloat = cursor + (filtered.isEmpty ? emptyHeight : CGFloat(0))
-        return List {
-            categoryCardsBlock
-                .padding(.horizontal, 24)
-                .padding(.top, 12)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+        return ScrollViewReader { proxy in
+            List {
+                categoryCardsBlock
+                    .guideAnchor(GuideSteps.anchorMessagesCards)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 12)
+                    .id(GuideSteps.anchorMessagesCards)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
 
-            // 分类卡与私聊大卡之间 12pt 间距（安卓 private 容器 padding top 12）
-            Color.clear
-                .frame(height: 12)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+                // 分类卡与私聊大卡之间 12pt 间距（安卓 private 容器 padding top 12）
+                Color.clear
+                    .frame(height: 12)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
 
-            privateHeaderRow(privateUnread: privateUnread)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(
-                    PrivateSectionBackdrop(part: .header, top: 0, totalHeight: totalHeight)
-                        .padding(.horizontal, 16)
-                )
-
-            if filtered.isEmpty {
-                privateEmptyRow
+                privateHeaderRow(privateUnread: privateUnread)
                     .listRowInsets(EdgeInsets())
                     .listRowSeparator(.hidden)
                     .listRowBackground(
-                        PrivateSectionBackdrop(
-                            part: .footer,
-                            top: Self.privateHeaderHeight,
+                        PrivateSectionBackdrop(part: .header, top: 0, totalHeight: totalHeight)
+                            .padding(.horizontal, 16)
+                    )
+
+                if filtered.isEmpty {
+                    privateEmptyRow
+                        .listRowInsets(EdgeInsets())
+                        .listRowSeparator(.hidden)
+                        .listRowBackground(
+                            PrivateSectionBackdrop(
+                                part: .footer,
+                                top: Self.privateHeaderHeight,
+                                totalHeight: totalHeight
+                            )
+                            .padding(.horizontal, 16)
+                        )
+                } else {
+                    ForEach(Array(filtered.enumerated()), id: \.element.id) { index, conv in
+                        privateListRow(
+                            conv,
+                            index: index,
+                            count: filtered.count,
+                            top: offsets[conv.id] ?? 0,
                             totalHeight: totalHeight
                         )
-                        .padding(.horizontal, 16)
-                    )
-            } else {
-                ForEach(Array(filtered.enumerated()), id: \.element.id) { index, conv in
-                    privateListRow(
-                        conv,
-                        index: index,
-                        count: filtered.count,
-                        top: offsets[conv.id] ?? 0,
-                        totalHeight: totalHeight
-                    )
+                    }
                 }
-            }
 
-            Color.clear
-                .frame(height: 20)
-                .listRowInsets(EdgeInsets())
-                .listRowSeparator(.hidden)
-                .listRowBackground(Color.clear)
+                Color.clear
+                    .frame(height: 20)
+                    .listRowInsets(EdgeInsets())
+                    .listRowSeparator(.hidden)
+                    .listRowBackground(Color.clear)
+            }
+            .listStyle(.plain)
+            .scrollContentBackground(.hidden)
+            .environment(\.defaultMinListRowHeight, 1)
+            .refreshable { await vm.reload() }
+            // 功能指引第 2 步：回到卡片首页并滚到顶部锚点（不等动画）
+            .onAppear {
+                scrollGuideTopIfNeeded(GuideRuntime.shared.scrollRequest, proxy: proxy)
+            }
+            .onReceive(GuideRuntime.shared.$scrollRequest) { request in
+                scrollGuideTopIfNeeded(request, proxy: proxy)
+            }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .environment(\.defaultMinListRowHeight, 1)
-        .refreshable { await vm.reload() }
+    }
+
+    // MARK: - 功能指引第 2 步滚动钩子
+
+    /// 若当前在二级列表（打招呼等）先退回卡片页
+    private func handleGuideScrollRequest(_ request: GuideScrollRequest?) {
+        let runtime = GuideRuntime.shared
+        guard runtime.active,
+              let request,
+              request.target == GuideSteps.anchorMessagesCards else { return }
+        guard subPage != nil else { return }
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            subPage = nil
+        }
+    }
+
+    private func scrollGuideTopIfNeeded(_ request: GuideScrollRequest?, proxy: ScrollViewProxy) {
+        let runtime = GuideRuntime.shared
+        guard runtime.active,
+              let request,
+              request.target == GuideSteps.anchorMessagesCards,
+              !runtime.isScrollAcknowledged(token: request.token),
+              scheduledGuideScrollToken != request.token else { return }
+        scheduledGuideScrollToken = request.token
+
+        let scroll = {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                proxy.scrollTo(request.target, anchor: .top)
+            }
+        }
+        scroll()
+        GuideAnchorRefreshCenter.shared.bump()
+
+        // List 刚入树/滚动落位需要一拍：稍后补滚一次并回执，给引导端一个稳定起点
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            guard GuideRuntime.shared.active,
+                  GuideRuntime.shared.scrollRequest?.token == request.token,
+                  !GuideRuntime.shared.isScrollAcknowledged(token: request.token) else { return }
+            scroll()
+            GuideAnchorRefreshCenter.shared.bump()
+            GuideRuntime.shared.acknowledgeScroll(token: request.token)
+        }
     }
 
     // MARK: - 4 张分类卡

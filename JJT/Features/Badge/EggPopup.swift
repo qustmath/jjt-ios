@@ -95,5 +95,15 @@ struct EggPopupHost: View {
                 withAnimation { egg = e }
             }
         }
+        // 同步可见性给功能指引运行时（彩蛋优先：引导暂停/隐藏，关闭后恢复当前步）
+        .onAppear {
+            GuideRuntime.shared.setEggVisible(egg != nil)
+        }
+        .onChange(of: egg != nil) { _, visible in
+            GuideRuntime.shared.setEggVisible(visible)
+        }
+        .onDisappear {
+            GuideRuntime.shared.setEggVisible(false)
+        }
     }
 }

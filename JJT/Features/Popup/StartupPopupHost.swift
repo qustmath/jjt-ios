@@ -92,6 +92,16 @@ struct StartupPopupHost: View {
         }
         .animation(.easeInOut(duration: 0.2), value: popup != nil)
         .task { await load() }
+        // 同步可见性给功能指引运行时（当前未挂载，预留：未来启用时自动按优先级避让）
+        .onAppear {
+            GuideRuntime.shared.setStartupPopupVisible(popup != nil)
+        }
+        .onChange(of: popup != nil) { _, visible in
+            GuideRuntime.shared.setStartupPopupVisible(visible)
+        }
+        .onDisappear {
+            GuideRuntime.shared.setStartupPopupVisible(false)
+        }
     }
 
     private func load() async {

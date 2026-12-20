@@ -27,6 +27,8 @@ struct MeView: View {
     @State private var showFavorites = false
     @State private var showPostFavorites = false
     @State private var showScan = false
+    /// 功能指引第 3/4 步滚动请求去重（token）
+    @State private var scheduledGuideScrollToken = 0
 
     var body: some View {
         ZStack {
@@ -37,18 +39,27 @@ struct MeView: View {
                     .tint(Noir.crimson)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        headerBar
-                        identitySection
-                        taskPanel
-                        servicesSection
-                        mallSection
-                        accountSection
-                        Spacer().frame(height: 96)
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            headerBar
+                            identitySection
+                            taskPanel
+                            servicesSection
+                            mallSection
+                            accountSection
+                            Spacer().frame(height: 96)
+                        }
+                    }
+                    .refreshable { vm.load() }
+                    // 功能指引第 3/4 步：滚到钱包 / 商城
+                    .onAppear {
+                        handleGuideScrollRequest(GuideRuntime.shared.scrollRequest, proxy: proxy)
+                    }
+                    .onReceive(GuideRuntime.shared.$scrollRequest) { request in
+                        handleGuideScrollRequest(request, proxy: proxy)
                     }
                 }
-                .refreshable { vm.load() }
             }
         }
         .onAppear { vm.load() }
@@ -559,21 +570,25 @@ struct MeView: View {
         let gold: Bool
         let badge: Int?
         let action: () -> Void
+        let anchorKey: String?
     }
 
     private var serviceItems: [MeServiceItem] {
         [
             MeServiceItem(
                 name: "我的钱包", icon: "ic_lucide_wallet", gold: true, badge: nil,
-                action: { showWallet = true }
+                action: { showWallet = true },
+                anchorKey: GuideSteps.anchorMeWallet
             ),
             MeServiceItem(
                 name: "收藏", icon: "ic_lucide_star", gold: false, badge: nil,
-                action: { showPostFavorites = true }
+                action: { showPostFavorites = true },
+                anchorKey: nil
             ),
             MeServiceItem(
                 name: "票夹", icon: "ic_lucide_ticket", gold: true, badge: vm.ticketUsable,
-                action: { showTicketWallet = true }
+                action: { showTicketWallet = true },
+                anchorKey: nil
             )
         ]
     }
@@ -627,6 +642,40 @@ struct MeView: View {
             .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
+        .guideAnchorIfPresent(item.anchorKey)
+        .id(item.anchorKey ?? item.name)
+    }
+
+    // MARK: - 功能指引第 3/4 步滚动钩子
+
+    private func handleGuideScrollRequest(_ request: GuideScrollRequest?, proxy: ScrollViewProxy) {
+        let runtime = GuideRuntime.shared
+        guard runtime.active,
+              let request,
+              request.target == GuideSteps.anchorMeWallet || request.target == GuideSteps.anchorMeMall,
+              !runtime.isScrollAcknowledged(token: request.token),
+              scheduledGuideScrollToken != request.token else { return }
+        scheduledGuideScrollToken = request.token
+
+        let scroll = {
+            var transaction = Transaction()
+            transaction.disablesAnimations = true
+            withTransaction(transaction) {
+                proxy.scrollTo(request.target, anchor: .center)
+            }
+        }
+        scroll()
+        GuideAnchorRefreshCenter.shared.bump()
+
+        // 下一拍补滚一次（等滚动落稳），再回执引导端
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.06) {
+            guard GuideRuntime.shared.active,
+                  GuideRuntime.shared.scrollRequest?.token == request.token,
+                  !GuideRuntime.shared.isScrollAcknowledged(token: request.token) else { return }
+            scroll()
+            GuideAnchorRefreshCenter.shared.bump()
+            GuideRuntime.shared.acknowledgeScroll(token: request.token)
+        }
     }
 
     private func serviceIcon(icon: String, gold: Bool) -> some View {
@@ -682,6 +731,8 @@ struct MeView: View {
             HStack(spacing: 10) {
                 commerceCard(title: "商城", icon: "ic_lucide_store", badge: nil) { showMall = true }
                     .frame(width: total * 1.08 / 2.08)
+                    .guideAnchor(GuideSteps.anchorMeMall)
+                    .id(GuideSteps.anchorMeMall)
                 commerceCard(
                     title: "我的订单",
                     icon: "ic_lucide_shopping_bag",
