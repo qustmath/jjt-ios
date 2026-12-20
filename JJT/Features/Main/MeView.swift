@@ -1,21 +1,16 @@
 import SwiftUI
-import PhotosUI
 
-/// 我的 — 暗夜奢华风（对齐安卓 ProfileScreen）
-/// 结构：顶栏（扫码/设置） → 头像区（进个人主页） → 任务中心 → 我的钱包余额卡（三资产+申请提现） →
-///       社交 / 我的服务 / 商城服务 网格 → 更多服务 → 页脚
+/// 我的 — 暗夜奢华风（对齐安卓 `ProfileScreen.kt` v239 + 12-15 入口精简）
+/// 结构：顶栏（我的二维码 / 扫一扫）→ 身份区（TierFrame 头像 + 铅笔角标 / 昵称 + 统一会员牌或升级VIP / 签名 / 个人主页）→
+///       今日任务进度面板（进度环 + 进度条，进任务中心）→ 常用服务（我的钱包 / 收藏 / 票夹）→
+///       商城（双主卡 + 三链接）→ 账号与服务（7 行）→ 底部 96 占位
 struct MeView: View {
 
-    @EnvironmentObject private var appState: AppState
     @StateObject private var vm = MeViewModel()
 
-    @State private var editingField: EditField?
-    @State private var editInput = ""
     @State private var showProfile = false
-    @State private var showFriends = false
     @State private var showWallet = false
     @State private var showMemberCenter = false
-    @State private var showMyEvents = false
     @State private var showSettings = false
     @State private var showAccountSecurity = false
     @State private var showRealname = false
@@ -23,8 +18,6 @@ struct MeView: View {
     @State private var showMyQrCode = false
     @State private var showInvite = false
     @State private var showTaskCenter = false
-    @State private var showBadgeWall = false
-    @State private var showVipClub = false
     @State private var showTicketWallet = false
     @State private var showAddress = false
     @State private var showEditProfile = false
@@ -33,76 +26,35 @@ struct MeView: View {
     @State private var showCouponCenter = false
     @State private var showFavorites = false
     @State private var showPostFavorites = false
-    @State private var showMyLikes = false
-    // 扫码 / 建群 / 钱包资产页 / 提现
     @State private var showScan = false
-    @State private var showCreateGroup = false
-    @State private var assetWallet: String?
-    @State private var showWithdraw = false
-
-    private enum EditField: Identifiable {
-        case nickname, mark
-        var id: Int { hashValue }
-        var title: String { self == .nickname ? "修改昵称" : "编辑签名" }
-    }
 
     var body: some View {
         ZStack {
-            Noir.bg.ignoresSafeArea()
-            // 氛围光晕
-            Circle()
-                .fill(RadialGradient(colors: [Noir.crimson.opacity(0.15), .clear],
-                                     center: .center, startRadius: 0, endRadius: 160))
-                .frame(width: 288, height: 288)
-                .offset(x: 96, y: -280)
+            pageBackground
 
-            ScrollView {
-                VStack(spacing: 0) {
-                    topBar
-                    avatarSection
-                    taskCard
-                    walletCard
-                    gridSection(title: "社交", en: "SOCIAL", items: [
-                        GridItem("好友", "person.2") { showFriends = true },
-                        GridItem("群聊", "bubble.left.and.bubble.right") { showCreateGroup = true },
-                        GridItem("我的组局", "calendar") { showMyEvents = true },
-                        GridItem("蜜兔会", "crown", gold: true) { showVipClub = true },
-                    ])
-                    gridSection(title: "我的服务", en: "SERVICES", items: [
-                        GridItem("我的钱包", "wallet.pass", gold: true) { showWallet = true },
-                        GridItem("收藏", "star") { showPostFavorites = true },
-                        GridItem("我的点赞", "heart") { showMyLikes = true },
-                        GridItem("票夹", "ticket", gold: true, badge: vm.ticketUsable) { showTicketWallet = true },
-                        GridItem("历史记录", "clock.arrow.circlepath") { comingSoon() },
-                        GridItem("排行榜", "trophy") { comingSoon() },
-                    ])
-                    gridSection(title: "商城服务", en: "BOUTIQUE", items: [
-                        GridItem("商城", "storefront") { showMall = true },
-                        GridItem("我的订单", "bag", badge: vm.orderUnpaid) { showOrders = true },
-                        GridItem("收货地址", "mappin") { showAddress = true },
-                        GridItem("优惠券", "ticket", badge: vm.couponUsable) { showCouponCenter = true },
-                        GridItem("我的收藏", "heart") { showFavorites = true },
-                    ])
-                    moreSection
-                    footer
-                }
-            }
-            .refreshable { vm.load() }
-
-            if vm.isLoading, vm.user == nil {
-                ProgressView().tint(Noir.crimson)
+            if vm.isLoading && vm.user == nil {
+                ProgressView()
+                    .tint(Noir.crimson)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(Noir.bg.opacity(0.6))
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        headerBar
+                        identitySection
+                        taskPanel
+                        servicesSection
+                        mallSection
+                        accountSection
+                        Spacer().frame(height: 96)
+                    }
+                }
+                .refreshable { vm.load() }
             }
         }
         .onAppear { vm.load() }
         // 入口角标轮询（15s，对齐安卓）：TabView 页常驻 onAppear 不再触发，停留本页也能跟上票/单/券变化
         .onReceive(Timer.publish(every: 15, on: .main, in: .common).autoconnect()) { _ in
             vm.loadBadges()
-        }
-        // 成就殿堂挂载/卸下勋章后刷新挂载行（TabView 页面常驻，onAppear 不一定再触发）
-        .onReceive(NotificationCenter.default.publisher(for: .jjtBadgesChanged)) { _ in
-            vm.load()
         }
         .alert("提示", isPresented: Binding(
             get: { vm.error != nil },
@@ -112,19 +64,8 @@ struct MeView: View {
         } message: {
             Text(vm.error ?? "")
         }
-        .alert(editingField?.title ?? "", isPresented: Binding(
-            get: { editingField != nil },
-            set: { if !$0 { editingField = nil } }
-        )) {
-            TextField("请输入", text: $editInput)
-            Button("保存") { commitEdit() }
-            Button("取消", role: .cancel) { editingField = nil }
-        }
-        .fullScreenCover(isPresented: $showProfile) {
+        .fullScreenCover(isPresented: $showProfile, onDismiss: { vm.load() }) {
             UserProfileView(userId: TokenManager.shared.userId ?? 0)
-        }
-        .fullScreenCover(isPresented: $showFriends, onDismiss: { vm.load() }) {
-            FriendListView()
         }
         .fullScreenCover(isPresented: $showWallet, onDismiss: { vm.load() }) {
             WalletHomeView()
@@ -132,27 +73,11 @@ struct MeView: View {
         .fullScreenCover(isPresented: $showMemberCenter, onDismiss: { vm.load() }) {
             MemberCenterView()
         }
-        .fullScreenCover(isPresented: $showMyEvents) {
-            GroupEventListView(mode: "my")
+        .fullScreenCover(isPresented: $showMyQrCode) {
+            MyQrCodeView()
         }
         .fullScreenCover(isPresented: $showScan) {
             ScanView()
-        }
-        .fullScreenCover(isPresented: $showCreateGroup) {
-            CreateGroupView()
-        }
-        // 钱包资产流水页（兔币/萝贝/收益，对齐安卓 onAssetClick）
-        .fullScreenCover(isPresented: Binding(
-            get: { assetWallet != nil },
-            set: { if !$0 { assetWallet = nil } }
-        )) {
-            if let type = assetWallet {
-                WalletView(walletType: type)
-            }
-        }
-        // 申请提现（对齐安卓 onWithdrawClick）
-        .fullScreenCover(isPresented: $showWithdraw, onDismiss: { vm.load() }) {
-            WithdrawView()
         }
         .fullScreenCover(isPresented: $showSettings) {
             SettingsView()
@@ -166,20 +91,11 @@ struct MeView: View {
         .fullScreenCover(isPresented: $showAbout) {
             AboutView()
         }
-        .fullScreenCover(isPresented: $showMyQrCode) {
-            MyQrCodeView()
-        }
         .fullScreenCover(isPresented: $showInvite) {
             InviteView()
         }
         .fullScreenCover(isPresented: $showTaskCenter, onDismiss: { vm.load() }) {
             TaskCenterView()
-        }
-        .fullScreenCover(isPresented: $showBadgeWall) {
-            BadgeWallView()
-        }
-        .fullScreenCover(isPresented: $showVipClub) {
-            VipClubMainView()
         }
         .fullScreenCover(isPresented: $showTicketWallet) {
             TicketWalletView()
@@ -208,471 +124,762 @@ struct MeView: View {
         .fullScreenCover(isPresented: $showPostFavorites) {
             PostInteractionListView(kind: .favorite)
         }
-        .fullScreenCover(isPresented: $showMyLikes) {
-            PostInteractionListView(kind: .like)
-        }
     }
 
-    // MARK: - 顶栏
+    // MARK: - 背景（竖渐变 + 右上琥珀 / 左侧酒红氛围光晕）
 
-    private var topBar: some View {
-        HStack {
-            Text("MY NOIR")
-                .font(.system(size: 10, weight: .medium, design: .serif))
-                .italic()
-                .tracking(3)
-                .foregroundStyle(Noir.gold.opacity(0.6))
-            Spacer()
-            iconButton("qrcode.viewfinder") { showScan = true }
-            iconButton("gearshape") { showSettings = true }
+    private var pageBackground: some View {
+        ZStack {
+            LinearGradient(
+                colors: [
+                    Color(red: 0x16 / 255, green: 0x0F / 255, blue: 0x0D / 255),
+                    Color(red: 0x0D / 255, green: 0x0A / 255, blue: 0x0A / 255),
+                    Color(red: 0x09 / 255, green: 0x09 / 255, blue: 0x0B / 255)
+                ],
+                startPoint: .top,
+                endPoint: .bottom
+            )
+
+            // 右上琥珀
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0xEB / 255, green: 0xA1 / 255, blue: 0x53 / 255).opacity(Double(0x75) / 255.0),
+                            Color(red: 0x8D / 255, green: 0x41 / 255, blue: 0x1E / 255).opacity(0.2),
+                            .clear
+                        ],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: 160
+                    )
+                )
+                .frame(width: 320, height: 320)
+                .offset(x: 96, y: -64)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+
+            // 左侧酒红
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: [
+                            Color(red: 0x7D / 255, green: 0x16 / 255, blue: 0x28 / 255).opacity(Double(0x47) / 255.0),
+                            .clear
+                        ],
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: 150
+                    )
+                )
+                .frame(width: 300, height: 300)
+                .offset(x: -140, y: 180)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 20)
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 
-    private func iconButton(_ icon: String, action: @escaping () -> Void) -> some View {
+    // MARK: - 顶栏（我的二维码 / 扫一扫）
+
+    private var headerBar: some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            headerButton(icon: "ic_lucide_qr_code", label: "我的二维码") { showMyQrCode = true }
+            headerButton(icon: "ic_lucide_scan_line", label: "扫一扫") { showScan = true }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 18)
+    }
+
+    private func headerButton(icon: String, label: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 15))
-                .foregroundStyle(.white.opacity(0.6))
-                .frame(width: 38, height: 38)
-                .background(Color.white.opacity(0.05))
-                .clipShape(Circle())
-                .overlay(Circle().stroke(Noir.hairlineGold, lineWidth: 1))
+            LucideIcon(
+                name: icon,
+                size: 16,
+                color: Color(red: 0xFA / 255, green: 0xEA / 255, blue: 0xD9 / 255).opacity(Double(0xB3) / 255.0)
+            )
+            .frame(width: 38, height: 38)
+            .background(
+                Circle().fill(
+                    Color(red: 0xFF / 255, green: 0xEF / 255, blue: 0xDC / 255).opacity(Double(0x0B) / 255.0)
+                )
+            )
+            .overlay(
+                Circle().stroke(
+                    Color(red: 0xFF / 255, green: 0xE8 / 255, blue: 0xCE / 255).opacity(Double(0x1A) / 255.0),
+                    lineWidth: 1
+                )
+            )
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .padding(.leading, 10)
+        .accessibilityLabel(label)
     }
 
-    // MARK: - 头像区
+    // MARK: - 身份区
 
-    private var avatarSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 16) {
-                // 头像（对齐安卓：我的页不可直接改头像，整行点击进个人主页，改头像/头像框在个人中心）
-                AppAvatar(url: vm.user?.avatar, size: 88,
-                          frameURL: vm.user?.avatarFrame,
-                          frameScale: vm.user?.avatarFrameScale.map { CGFloat($0) } ?? 1.25)
-                    .frame(width: 104, height: 104)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    // 昵称 + 段位徽章 / 升级VIP
-                    HStack(spacing: 8) {
-                        Text(vm.user?.nickname ?? "未设置")
-                            .font(.system(size: 18, weight: .bold, design: .serif))
-                            .foregroundStyle(Noir.ivory)
-                            .lineLimit(1)
-                            .onTapGesture {
-                                editInput = vm.user?.nickname ?? ""
-                                editingField = .nickname
-                            }
-                        if let level = vm.user?.level, let name = level.name, !name.isEmpty {
-                            vipBadge(level)
-                        } else {
-                            upgradeBadge
-                        }
-                    }
-                    // 签名
-                    HStack(spacing: 6) {
-                        Text("“\((vm.user?.mark?.isEmpty == false) ? vm.user!.mark! : "这个人很神秘，什么都没留下")”")
-                            .font(.system(size: 11))
-                            .italic()
-                            .foregroundStyle(.white.opacity(0.4))
-                            .lineLimit(1)
-                        Image(systemName: "pencil")
-                            .font(.system(size: 11))
-                            .foregroundStyle(.white.opacity(0.3))
-                    }
-                    .onTapGesture {
-                        editInput = vm.user?.mark ?? ""
-                        editingField = .mark
-                    }
-                    // 挂载勋章
-                    if !vm.mountedBadges.isEmpty {
-                        HStack(spacing: 6) {
-                            ForEach(vm.mountedBadges.prefix(5), id: \.id) { badge in
-                                badgeIcon(badge)
-                            }
-                        }
-                        .padding(.top, 2)
-                        .onTapGesture { showBadgeWall = true }
-                    }
-                }
-                Spacer(minLength: 0)
-                Image(systemName: "chevron.right")
-                    .font(.system(size: 15))
-                    .foregroundStyle(.white.opacity(0.25))
+    private var identitySection: some View {
+        HStack(alignment: .center, spacing: 17) {
+            avatarGroup
+            VStack(alignment: .leading, spacing: 0) {
+                nicknameRow
+                Spacer().frame(height: 8)
+                signatureText
+                Spacer().frame(height: 10)
+                profileLink
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 18)
-            .contentShape(Rectangle())
-            .onTapGesture { showProfile = true }
-
-            Text("点击头像进入个人主页")
-                .font(.system(size: 10))
-                .foregroundStyle(.white.opacity(0.25))
-                .padding(.leading, 24)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .padding(.horizontal, 22)
+        .padding(.top, 24)
+        .padding(.bottom, 20)
     }
 
-    private func vipBadge(_ level: UserLevelInfo) -> some View {
-        let color = Noir.tierColor(level.color)
-        return HStack(spacing: 4) {
-            Image(systemName: "crown")
-                .font(.system(size: 11))
-                .foregroundStyle(color)
-            Text("\(level.name ?? "") · Lv.\(level.levelInTier ?? 1)")
-                .font(.system(size: 11.5, weight: .bold))
-                .foregroundStyle(color)
-        }
-        .padding(.horizontal, 10)
-        .padding(.vertical, 5)
-        .background(Color(red: 0x0C/255, green: 0x0C/255, blue: 0x10/255).opacity(0.9))
-        .clipShape(Capsule())
-        .overlay(Capsule().stroke(color.opacity(0.65), lineWidth: 1))
-        .onTapGesture { showMemberCenter = true }
-    }
-
-    private var upgradeBadge: some View {
-        HStack(spacing: 4) {
-            Image(systemName: "crown")
-                .font(.system(size: 10))
-            Text("升级VIP")
-                .font(.system(size: 10, weight: .bold))
-        }
-        .foregroundStyle(.white)
-        .padding(.horizontal, 10)
-        .padding(.vertical, 3)
-        .background(LinearGradient(colors: [Noir.crimson, Noir.crimsonHot], startPoint: .leading, endPoint: .trailing))
-        .clipShape(Capsule())
-        .onTapGesture { showMemberCenter = true }
-    }
-
-    private func badgeIcon(_ badge: BadgeHallItem) -> some View {
-        Group {
-            if let icon = badge.icon, icon.hasPrefix("http"), let url = URL(string: icon) {
-                AsyncImage(url: url) { phase in
-                    if let image = phase.image {
-                        image.resizable().scaledToFit()
-                    } else {
-                        Image(systemName: "medal")
-                            .foregroundStyle(Noir.gold.opacity(0.6))
-                    }
-                }
-            } else {
-                Image(systemName: "medal")
-                    .foregroundStyle(Noir.gold.opacity(0.6))
+    private var avatarGroup: some View {
+        ZStack(alignment: .bottomTrailing) {
+            ZStack {
+                Circle()
+                    .fill(Noir.bg)
+                    .frame(width: 92, height: 92)
+                avatarView
             }
-        }
-        .frame(width: 24, height: 24)
-    }
+            .frame(width: 92, height: 92)
 
-    // MARK: - 任务中心卡
-
-    private var taskCard: some View {
-        cardRow(
-            background: LinearGradient(colors: [Color(red: 0x3A/255, green: 0x0A/255, blue: 0x16/255).opacity(0.65),
-                                                Color(red: 0x12/255, green: 0x08/255, blue: 0x0A/255).opacity(0.85)],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing),
-            border: Noir.gold.opacity(0.4)
-        ) {
-            HStack {
-                ZStack {
-                    Circle()
-                        .fill(RadialGradient(colors: [Color(red: 0x2E/255, green: 0x0A/255, blue: 0x14/255),
-                                                      Color(red: 0x10/255, green: 0x06/255, blue: 0x0A/255)],
-                                             center: .center, startRadius: 0, endRadius: 30))
-                        .frame(width: 40, height: 40)
-                        .overlay(Circle().stroke(Noir.gold.opacity(0.45), lineWidth: 1))
-                    Image(systemName: "target")
-                        .font(.system(size: 17))
-                        .foregroundStyle(Noir.goldLight)
-                }
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 8) {
-                        Text("任务中心")
-                            .font(.system(size: 15, weight: .semibold, design: .serif))
-                            .foregroundStyle(Noir.ivory)
-                        if vm.taskClaimable > 0 {
-                            Text("\(vm.taskClaimable) 可领取")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.white)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 1)
-                                .background(LinearGradient(colors: [Noir.crimson, Color(red: 0x8A/255, green: 0x0C/255, blue: 0x22/255)],
-                                                           startPoint: .leading, endPoint: .trailing))
-                                .clipShape(Capsule())
-                        }
-                    }
-                    Text("今日任务 \(vm.taskDailyDone)/\(vm.taskDailyTotal) · 赢萝贝解锁勋章")
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.35))
-                }
-                Spacer()
-                Image(systemName: "arrow.right")
-                    .font(.system(size: 15))
-                    .foregroundStyle(Noir.goldLight)
-                    .frame(width: 36, height: 36)
-                    .overlay(Circle().stroke(Noir.goldLight.opacity(0.55), lineWidth: 1))
-            }
-        } onTap: { showTaskCenter = true }
-    }
-
-    // MARK: - 我的钱包余额卡（对齐安卓：兔币/萝贝/收益三资产 + 申请提现）
-
-    private var walletCard: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 0) {
-                assetCell(value: "\(vm.user?.freeCoin ?? 0)", label: "兔币", divider: false) { assetWallet = "rabbit_coin" }
-                assetCell(value: "\(vm.user?.giftCoin ?? 0)", label: "萝贝", divider: true) { assetWallet = "radish_coin" }
-                assetCell(value: "¥\(vm.user?.earnings?.value ?? "0.00")", label: "我的收益", divider: true) { assetWallet = "earnings" }
-            }
-            Button { showWithdraw = true } label: {
-                Text("申 请 提 现")
-                    .font(.system(size: 13, weight: .semibold))
-                    .tracking(2)
-                    .foregroundStyle(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 12)
-                    .background(Capsule().fill(LinearGradient(
-                        colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine],
-                        startPoint: .leading, endPoint: .trailing)))
+            // 编辑 / 进入个人主页（v239 铅笔角标）
+            Button { showProfile = true } label: {
+                LucideIcon(name: "ic_lucide_pencil", size: 12, color: Noir.goldLight)
+                    .frame(width: 24, height: 24)
+                    .background(Circle().fill(Color(red: 0x2A / 255, green: 0x1B / 255, blue: 0x16 / 255)))
+                    .overlay(Circle().stroke(Noir.gold.opacity(0.45), lineWidth: 1))
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .padding(.top, 18)
+            .accessibilityLabel("编辑资料")
+            .offset(x: 2, y: 2)
         }
-        .padding(20)
-        .background(LinearGradient(colors: [Color(red: 0x3A/255, green: 0x0A/255, blue: 0x16/255).opacity(0.7), Color(red: 0x10/255, green: 0x08/255, blue: 0x0A/255).opacity(0.85)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing))
-        .clipShape(RoundedRectangle(cornerRadius: 24))
-        .overlay(RoundedRectangle(cornerRadius: 24).stroke(Noir.crimson.opacity(0.35), lineWidth: 1))
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
+        .padding(6)
     }
 
-    private func assetCell(value: String, label: String, divider: Bool, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 4) {
-                Text(value)
-                    .font(.system(size: 19, weight: .semibold, design: .serif))
-                    .foregroundStyle(Noir.goldText)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Text(label)
-                    .font(.system(size: 10))
-                    .tracking(1)
-                    .foregroundStyle(.white.opacity(0.4))
+    private var hasCustomAvatarFrame: Bool {
+        guard let frame = vm.user?.avatarFrame else { return false }
+        return !frame.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    @ViewBuilder
+    private var avatarView: some View {
+        if hasCustomAvatarFrame {
+            AppAvatar(
+                url: vm.user?.avatar,
+                size: 92,
+                frameURL: vm.user?.avatarFrame,
+                frameScale: CGFloat(vm.user?.avatarFrameScale ?? 1)
+            )
+        } else if vm.user?.level?.tier != nil {
+            AppAvatar(
+                url: vm.user?.avatar,
+                size: 92,
+                frameURL: nil,
+                frameScale: 1,
+                tier: vm.user?.level?.tier
+            )
+        } else {
+            AppAvatar(
+                url: vm.user?.avatar,
+                size: 92,
+                frameURL: nil,
+                frameScale: 1
+            )
+        }
+    }
+
+    private var nicknameRow: some View {
+        HStack(spacing: 9) {
+            Text(vm.user?.nickname ?? "未设置")
+                .font(.system(size: 24, weight: .semibold, design: .serif))
+                .foregroundStyle(Color(red: 0xFF / 255, green: 0xF9 / 255, blue: 0xF1 / 255))
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if let level = vm.user?.level {
+                MemberVipBadge(
+                    tier: level.tier,
+                    name: level.name,
+                    levelInTier: level.levelInTier,
+                    colorHex: level.color,
+                    small: false,
+                    onTap: { showMemberCenter = true }
+                )
+                .fixedSize(horizontal: true, vertical: false)
+            } else {
+                upgradeVIPBadge
             }
-            .frame(maxWidth: .infinity)
-            .overlay(alignment: .trailing) {
-                if divider { Rectangle().fill(Color.white.opacity(0.08)).frame(width: 1, height: 28) }
+        }
+    }
+
+    private var upgradeVIPBadge: some View {
+        Button { showMemberCenter = true } label: {
+            HStack(spacing: 4) {
+                LucideIcon(name: "ic_lucide_crown", size: 10, color: .white)
+                Text("升级VIP")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(Color.white)
             }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 3)
+            .background(
+                LinearGradient(
+                    colors: [Noir.crimson, Noir.crimsonHot],
+                    startPoint: .leading,
+                    endPoint: .trailing
+                )
+            )
+            .clipShape(Capsule())
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - 图标网格分区
+    private var signatureMark: String {
+        let mark = vm.user?.mark ?? ""
+        return mark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? "这个人很神秘，什么都没留下"
+            : mark
+    }
 
-    private struct GridItem {
+    private var signatureText: some View {
+        Text("“\(signatureMark)”")
+            .font(.system(size: 11))
+            .italic()
+            .foregroundStyle(Color(red: 0xF2 / 255, green: 0xDD / 255, blue: 0xCB / 255).opacity(0.43))
+            .lineLimit(1)
+            .truncationMode(.tail)
+    }
+
+    private var profileLinkColor: Color {
+        Color(red: 0xE7 / 255, green: 0xBF / 255, blue: 0x92 / 255).opacity(0.66)
+    }
+
+    private var profileLink: some View {
+        Button { showProfile = true } label: {
+            HStack(spacing: 0) {
+                Text("个人主页")
+                    .font(.system(size: 10))
+                    .tracking(0.4)
+                    .foregroundStyle(profileLinkColor)
+                LucideIcon(name: "ic_lucide_chevron_right", size: 13, color: profileLinkColor)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - 今日任务进度面板
+
+    private var taskProgress: Double {
+        vm.taskDailyTotal > 0 ? Double(vm.taskDailyDone) / Double(vm.taskDailyTotal) : 0
+    }
+
+    private var clampedTaskProgress: CGFloat {
+        min(max(CGFloat(taskProgress), 0), 1)
+    }
+
+    private var taskPanel: some View {
+        Button { showTaskCenter = true } label: {
+            HStack(spacing: 0) {
+                taskRing
+                Spacer().frame(width: 12)
+                taskInfo
+                Spacer().frame(width: 8)
+                taskTrailing
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 16)
+            .frame(maxWidth: .infinity)
+            .background(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0x97 / 255, green: 0x5C / 255, blue: 0x34 / 255).opacity(Double(0x45) / 255.0),
+                        Color(red: 0x44 / 255, green: 0x22 / 255, blue: 0x1D / 255).opacity(Double(0x61) / 255.0),
+                        Color(red: 0x1F / 255, green: 0x13 / 255, blue: 0x13 / 255).opacity(Double(0x85) / 255.0)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 26, style: .continuous)
+                    .stroke(
+                        Color(red: 0xF6 / 255, green: 0xD2 / 255, blue: 0xA9 / 255).opacity(Double(0x33) / 255.0),
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 26))
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, 22)
+        .padding(.top, 26)
+    }
+
+    private var taskRing: some View {
+        ZStack {
+            Canvas { context, size in
+                let stroke: CGFloat = 3
+                let radius = max((min(size.width, size.height) - stroke) / 2, 0)
+                let center = CGPoint(x: size.width / 2, y: size.height / 2)
+
+                var track = Path()
+                track.addArc(
+                    center: center,
+                    radius: radius,
+                    startAngle: .degrees(-210),
+                    endAngle: .degrees(150),
+                    clockwise: false
+                )
+                context.stroke(
+                    track,
+                    with: .color(
+                        Color(red: 0xFF / 255, green: 0xED / 255, blue: 0xD9 / 255).opacity(Double(0x1A) / 255.0)
+                    ),
+                    style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round)
+                )
+
+                let progress = clampedTaskProgress
+                if progress > 0 {
+                    var ring = Path()
+                    ring.addArc(
+                        center: center,
+                        radius: radius,
+                        startAngle: .degrees(-210),
+                        endAngle: .degrees(-210 + 360 * Double(progress)),
+                        clockwise: false
+                    )
+                    context.stroke(
+                        ring,
+                        with: .linearGradient(
+                            Gradient(colors: [
+                                Color(red: 0xF2 / 255, green: 0xC1 / 255, blue: 0x8B / 255),
+                                Color(red: 0xF0 / 255, green: 0xC2 / 255, blue: 0x8E / 255)
+                            ]),
+                            startPoint: CGPoint(x: 0, y: 0),
+                            endPoint: CGPoint(x: size.width, y: size.height)
+                        ),
+                        style: StrokeStyle(lineWidth: stroke, lineCap: .round, lineJoin: .round)
+                    )
+                }
+            }
+            .frame(width: 70, height: 70)
+
+            VStack(spacing: 0) {
+                LucideIcon(
+                    name: "ic_lucide_target",
+                    size: 15,
+                    color: Color(red: 0xED / 255, green: 0xC1 / 255, blue: 0x8F / 255)
+                )
+                Text("\(vm.taskDailyDone)/\(vm.taskDailyTotal)")
+                    .font(.system(size: 17, design: .serif))
+                    .foregroundStyle(Color(red: 0xFF / 255, green: 0xF4 / 255, blue: 0xE6 / 255))
+            }
+        }
+        .frame(width: 70, height: 70)
+    }
+
+    private var taskInfo: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 5) {
+                Text("今日任务")
+                    .font(.system(size: 15, weight: .semibold, design: .serif))
+                    .foregroundStyle(Color(red: 0xFF / 255, green: 0xF5 / 255, blue: 0xE9 / 255))
+                    .lineLimit(1)
+                if vm.taskClaimable > 0 {
+                    Text("\(vm.taskClaimable) 项可领取")
+                        .font(.system(size: 8))
+                        .foregroundStyle(Color(red: 0xFF / 255, green: 0xF1 / 255, blue: 0xE4 / 255))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule().fill(
+                                Color(red: 0xB3 / 255, green: 0x2E / 255, blue: 0x39 / 255).opacity(Double(0xBF) / 255.0)
+                            )
+                        )
+                        .fixedSize()
+                }
+            }
+            Spacer().frame(height: 6)
+            Text("赢取萝币，点亮你的专属勋章")
+                .font(.system(size: 9))
+                .foregroundStyle(Color(red: 0xF7 / 255, green: 0xE1 / 255, blue: 0xCC / 255).opacity(0.43))
+                .lineLimit(1)
+            Spacer().frame(height: 10)
+            taskProgressBar
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var taskProgressBar: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule()
+                    .fill(Color(red: 0xFF / 255, green: 0xEE / 255, blue: 0xDA / 255).opacity(Double(0x17) / 255.0))
+                    .frame(width: geo.size.width, height: 2)
+                Capsule()
+                    .fill(
+                        LinearGradient(
+                            colors: [
+                                Color(red: 0xAE / 255, green: 0x67 / 255, blue: 0x41 / 255),
+                                Color(red: 0xF0 / 255, green: 0xC2 / 255, blue: 0x8E / 255)
+                            ],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                    .frame(width: geo.size.width * clampedTaskProgress, height: 2)
+            }
+        }
+        .frame(height: 2)
+    }
+
+    private var taskTrailingColor: Color {
+        Color(red: 0xEF / 255, green: 0xC4 / 255, blue: 0x93 / 255)
+    }
+
+    private var taskTrailing: some View {
+        HStack(spacing: 0) {
+            Text(vm.taskClaimable > 0 ? "领取" : "去看看")
+                .font(.system(size: 11))
+                .foregroundStyle(taskTrailingColor)
+            LucideIcon(name: "ic_lucide_chevron_right", size: 14, color: taskTrailingColor)
+        }
+    }
+
+    // MARK: - 常用服务
+
+    private struct MeServiceItem {
         let name: String
         let icon: String
         let gold: Bool
-        // 入口角标数（0/nil 不渲染，见 CountBadge）
         let badge: Int?
         let action: () -> Void
+    }
 
-        init(_ name: String, _ icon: String, gold: Bool = false, badge: Int? = nil,
-             action: @escaping () -> Void) {
-            self.name = name
-            self.icon = icon
-            self.gold = gold
-            self.badge = badge
-            self.action = action
+    private var serviceItems: [MeServiceItem] {
+        [
+            MeServiceItem(
+                name: "我的钱包", icon: "ic_lucide_wallet", gold: true, badge: nil,
+                action: { showWallet = true }
+            ),
+            MeServiceItem(
+                name: "收藏", icon: "ic_lucide_star", gold: false, badge: nil,
+                action: { showPostFavorites = true }
+            ),
+            MeServiceItem(
+                name: "票夹", icon: "ic_lucide_ticket", gold: true, badge: vm.ticketUsable,
+                action: { showTicketWallet = true }
+            )
+        ]
+    }
+
+    private var servicesSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionTitle("常用服务")
+            serviceGrid
         }
     }
 
-    private func gridSection(title: String, en: String, items: [GridItem]) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(title: title, en: en)
-            VStack(spacing: 10) {
-                ForEach(0..<(items.count + 3) / 4, id: \.self) { row in
-                    HStack(spacing: 0) {
-                        ForEach(0..<4, id: \.self) { col in
-                            let idx = row * 4 + col
-                            if idx < items.count {
-                                gridCell(items[idx])
-                            } else {
-                                Spacer().frame(maxWidth: .infinity)
-                            }
+    private var serviceGrid: some View {
+        let services = serviceItems
+        return VStack(spacing: 0) {
+            ForEach(Array(stride(from: 0, to: services.count, by: 4)), id: \.self) { start in
+                HStack(spacing: 0) {
+                    ForEach(0..<4, id: \.self) { column in
+                        let index = start + column
+                        if index < services.count {
+                            serviceCell(services[index])
+                        } else {
+                            Spacer().frame(maxWidth: .infinity)
                         }
                     }
                 }
+                Spacer().frame(height: 12)
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 20)
-            .frame(maxWidth: .infinity)
-            .background(glassBrush)
-            .clipShape(RoundedRectangle(cornerRadius: 24))
-            .overlay(RoundedRectangle(cornerRadius: 24).stroke(Noir.gold.opacity(0.18), lineWidth: 1))
-            .padding(.horizontal, 20)
         }
-        .padding(.top, 24)
+        .padding(.horizontal, 22)
+        .padding(.top, 18)
     }
 
-    private func gridCell(_ item: GridItem) -> some View {
+    private func serviceCell(_ item: MeServiceItem) -> some View {
         Button(action: item.action) {
-            VStack(spacing: 8) {
-                ZStack {
-                    Circle()
-                        .fill(RadialGradient(
-                            colors: item.gold
-                                ? [Color(red: 0x3D/255, green: 0x2B/255, blue: 0x0E/255), Color(red: 0x14/255, green: 0x0D/255, blue: 0x04/255)]
-                                : [Color(red: 0x2E/255, green: 0x0A/255, blue: 0x14/255), Color(red: 0x10/255, green: 0x06/255, blue: 0x0A/255)],
-                            center: .center, startRadius: 0, endRadius: 32))
-                        .frame(width: 46, height: 46)
-                        .overlay(Circle().stroke(
-                            item.gold ? Noir.goldLight.opacity(0.6) : Noir.gold.opacity(0.32), lineWidth: 1))
-                    Image(systemName: item.icon)
-                        .font(.system(size: 19))
-                        .foregroundStyle(Noir.goldLight)
-                }
-                // 入口角标：图标圆右上角悬挂，微出圈外
-                .overlay(alignment: .topTrailing) {
-                    if let b = item.badge, b > 0 {
-                        CountBadge(count: b)
+            VStack(spacing: 0) {
+                ZStack(alignment: .topTrailing) {
+                    serviceIcon(icon: item.icon, gold: item.gold)
+                    if let badge = item.badge, badge > 0 {
+                        CountBadge(count: badge)
                             .offset(x: 6, y: -2)
                     }
                 }
+                Spacer().frame(height: 10)
                 Text(item.name)
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(Color(red: 0xF9 / 255, green: 0xEB / 255, blue: 0xDD / 255).opacity(0.7))
+                    .lineLimit(1)
             }
             .frame(maxWidth: .infinity)
+            .padding(.vertical, 5)
+            .contentShape(RoundedRectangle(cornerRadius: 14))
         }
         .buttonStyle(.plain)
     }
 
-    // MARK: - 更多服务
-
-    private var moreSection: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            sectionHeader(title: "更多服务", en: "MORE")
-            VStack(spacing: 0) {
-                moreRow("实名认证", "checkmark.shield") { showRealname = true }
-                moreRow("我的二维码", "qrcode") { showMyQrCode = true }
-                moreRow("邀请好友", "person.badge.plus") { showInvite = true }
-                moreRow("账号安全", "lock") { showAccountSecurity = true }
-                moreRow("设置", "gearshape") { showSettings = true }
-                moreRow("编辑资料", "pencil") { showEditProfile = true }
-                moreRow("关于我们", "info.circle", divider: false) { showAbout = true }
-                // 退出登录在设置页（对齐安卓，不在更多服务重复）
-            }
-            .padding(.horizontal, 20)
-            .background(glassBrush)
-            .clipShape(RoundedRectangle(cornerRadius: 24))
-            .overlay(RoundedRectangle(cornerRadius: 24).stroke(Noir.gold.opacity(0.18), lineWidth: 1))
-            .padding(.horizontal, 20)
+    private func serviceIcon(icon: String, gold: Bool) -> some View {
+        let radialColors: [Color] = gold
+            ? [
+                Color(red: 0x3D / 255, green: 0x2B / 255, blue: 0x0E / 255),
+                Color(red: 0x14 / 255, green: 0x0D / 255, blue: 0x04 / 255)
+            ]
+            : [
+                Color(red: 0x2E / 255, green: 0x0A / 255, blue: 0x14 / 255),
+                Color(red: 0x10 / 255, green: 0x06 / 255, blue: 0x0A / 255)
+            ]
+        return ZStack {
+            Circle()
+                .fill(
+                    RadialGradient(
+                        colors: radialColors,
+                        center: .center,
+                        startRadius: 0,
+                        endRadius: 23
+                    )
+                )
+            LucideIcon(name: icon, size: 19, color: Noir.goldLight)
         }
-        .padding(.top, 24)
+        .frame(width: 46, height: 46)
+        .overlay(
+            Circle().stroke(gold ? Noir.goldLight.opacity(0.6) : Noir.gold.opacity(0.32), lineWidth: 1)
+        )
+        .overlay(alignment: .top) {
+            LinearGradient(
+                colors: [.clear, Color.white.opacity(0.25), .clear],
+                startPoint: .leading,
+                endPoint: .trailing
+            )
+            .frame(width: 22, height: 1)
+            .padding(.top, 4)
+        }
     }
 
-    private func moreRow(_ title: String, _ icon: String, tint: Color? = nil, divider: Bool = true,
-                         action: @escaping () -> Void) -> some View {
+    // MARK: - 商城
+
+    private var mallSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionTitle("商城")
+            mallCardsRow
+            mallLinksRow
+        }
+    }
+
+    private var mallCardsRow: some View {
+        GeometryReader { geo in
+            let total = max(geo.size.width - 10, 0)
+            HStack(spacing: 10) {
+                commerceCard(title: "商城", icon: "ic_lucide_store", badge: nil) { showMall = true }
+                    .frame(width: total * 1.08 / 2.08)
+                commerceCard(
+                    title: "我的订单",
+                    icon: "ic_lucide_shopping_bag",
+                    badge: vm.orderUnpaid
+                ) { showOrders = true }
+                .frame(width: total / 2.08)
+            }
+        }
+        .frame(height: 124)
+        .padding(.horizontal, 22)
+        .padding(.top, 16)
+    }
+
+    private func commerceCard(
+        title: String,
+        icon: String,
+        badge: Int?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                VStack(alignment: .leading, spacing: 0) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .fill(
+                                Color(red: 0xFF / 255, green: 0xE9 / 255, blue: 0xCE / 255)
+                                    .opacity(Double(0x0B) / 255.0)
+                            )
+                        RoundedRectangle(cornerRadius: 14, style: .continuous)
+                            .stroke(
+                                Color(red: 0xF2 / 255, green: 0xCE / 255, blue: 0xA5 / 255)
+                                    .opacity(Double(0x26) / 255.0),
+                                lineWidth: 1
+                            )
+                        LucideIcon(
+                            name: icon,
+                            size: 22,
+                            color: Color(red: 0xED / 255, green: 0xC6 / 255, blue: 0x99 / 255)
+                        )
+                    }
+                    .frame(width: 39, height: 39)
+                    Spacer().frame(height: 13)
+                    Text(title)
+                        .font(.system(size: 13, weight: .semibold, design: .serif))
+                        .foregroundStyle(Color(red: 0xF7 / 255, green: 0xEB / 255, blue: 0xDF / 255))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                LucideIcon(
+                    name: "ic_lucide_chevron_right",
+                    size: 16,
+                    color: Color(red: 0xED / 255, green: 0xC4 / 255, blue: 0x99 / 255)
+                        .opacity(Double(0x7A) / 255.0)
+                )
+
+                if let badge = badge {
+                    CountBadge(count: badge)
+                        .offset(x: 18, y: -18)
+                }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity)
+            .frame(height: 124)
+            .background(
+                LinearGradient(
+                    colors: [
+                        Color(red: 0x9B / 255, green: 0x67 / 255, blue: 0x43 / 255).opacity(Double(0x49) / 255.0),
+                        Color(red: 0x35 / 255, green: 0x20 / 255, blue: 0x1C / 255).opacity(Double(0x47) / 255.0),
+                        Color(red: 0x16 / 255, green: 0x12 / 255, blue: 0x12 / 255).opacity(Double(0x5C) / 255.0)
+                    ],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+            )
+            .clipShape(RoundedRectangle(cornerRadius: 23, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 23, style: .continuous)
+                    .stroke(
+                        Color(red: 0xF1 / 255, green: 0xD3 / 255, blue: 0xB5 / 255).opacity(Double(0x1F) / 255.0),
+                        lineWidth: 1
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 23))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var mallLinksRow: some View {
+        HStack(alignment: .center, spacing: 0) {
+            mallLink(title: "收货地址", icon: "ic_lucide_map_pin", badge: nil) { showAddress = true }
+            mallDivider
+            mallLink(title: "优惠券", icon: "ic_lucide_ticket", badge: vm.couponUsable) { showCouponCenter = true }
+            mallDivider
+            mallLink(title: "商品收藏", icon: "ic_lucide_heart", badge: nil) { showFavorites = true }
+        }
+        .padding(.horizontal, 22)
+        .padding(.top, 16)
+    }
+
+    private func mallLink(
+        title: String,
+        icon: String,
+        badge: Int?,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            ZStack(alignment: .topTrailing) {
+                HStack(spacing: 6) {
+                    LucideIcon(
+                        name: icon,
+                        size: 15,
+                        color: Color(red: 0xDE / 255, green: 0xAE / 255, blue: 0x7E / 255)
+                            .opacity(Double(0x8C) / 255.0)
+                    )
+                    Text(title)
+                        .font(.system(size: 10))
+                        .foregroundStyle(Color(red: 0xED / 255, green: 0xD7 / 255, blue: 0xC2 / 255).opacity(0.5))
+                        .lineLimit(1)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .contentShape(Rectangle())
+
+                if let badge = badge {
+                    CountBadge(count: badge)
+                        .offset(x: -10, y: 2)
+                }
+            }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var mallDivider: some View {
+        Rectangle()
+            .fill(
+                Color(red: 0xFF / 255, green: 0xEA / 255, blue: 0xD3 / 255).opacity(Double(0x11) / 255.0)
+            )
+            .frame(width: 1, height: 18)
+    }
+
+    // MARK: - 账号与服务
+
+    private var accountSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            sectionTitle("账号与服务", top: 30)
+            VStack(spacing: 0) {
+                moreRow("实名认证", icon: "ic_lucide_shield_check") { showRealname = true }
+                moreRow("我的二维码", icon: "ic_lucide_qr_code") { showMyQrCode = true }
+                moreRow("账号安全", icon: "ic_lucide_lock") { showAccountSecurity = true }
+                moreRow("设置", icon: "ic_lucide_settings") { showSettings = true }
+                moreRow("编辑资料", icon: "ic_lucide_pencil") { showEditProfile = true }
+                moreRow("邀请好友", icon: "ic_lucide_user_plus") { showInvite = true }
+                moreRow("关于我们", icon: "ic_lucide_info", showDivider: false) { showAbout = true }
+            }
+            .padding(.horizontal, 22)
+            .padding(.top, 10)
+        }
+    }
+
+    private func moreRow(
+        _ title: String,
+        icon: String,
+        showDivider: Bool = true,
+        action: @escaping () -> Void
+    ) -> some View {
         VStack(spacing: 0) {
             Button(action: action) {
                 HStack(spacing: 14) {
-                    Image(systemName: icon)
-                        .font(.system(size: 17))
-                        .foregroundStyle(tint ?? Noir.gold.opacity(0.7))
-                        .frame(width: 20)
+                    LucideIcon(name: icon, size: 17, color: Noir.gold.opacity(0.7))
                     Text(title)
                         .font(.system(size: 13.5))
-                        .foregroundStyle(tint ?? Color.white.opacity(0.85))
-                    Spacer()
-                    Image(systemName: "chevron.right")
-                        .font(.system(size: 15))
-                        .foregroundStyle(.white.opacity(0.25))
+                        .foregroundStyle(Color.white.opacity(0.85))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    LucideIcon(name: "ic_lucide_chevron_right", size: 15, color: Color.white.opacity(0.25))
                 }
                 .padding(.vertical, 16)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            if divider {
-                Rectangle().fill(Color.white.opacity(0.05)).frame(height: 1)
+            if showDivider {
+                Rectangle()
+                    .fill(Color.white.opacity(0.05))
+                    .frame(height: 1)
             }
         }
     }
 
     // MARK: - 通用件
 
-    private var glassBrush: LinearGradient {
-        LinearGradient(colors: [Color.white.opacity(0.045), Color.white.opacity(0.02)],
-                       startPoint: .topLeading, endPoint: .bottomTrailing)
-    }
-
-    private func sectionHeader(title: String, en: String) -> some View {
-        HStack(alignment: .bottom, spacing: 10) {
-            Text(title)
-                .font(.system(size: 16, weight: .bold, design: .serif))
-                .foregroundStyle(Noir.ivory)
-            Text(en)
-                .font(.system(size: 9, design: .serif))
-                .italic()
-                .tracking(2.2)
-                .foregroundStyle(.white.opacity(0.25))
-                .padding(.bottom, 2)
-            Spacer()
-        }
-        .padding(.horizontal, 20)
-    }
-
-    private func cardRow<Content: View>(
-        background: LinearGradient, border: Color,
-        @ViewBuilder content: () -> Content, onTap: @escaping () -> Void
-    ) -> some View {
-        Button(action: onTap) {
-            content()
-                .padding(.horizontal, 20)
-                .padding(.vertical, 16)
-                .frame(maxWidth: .infinity)
-                .background(background)
-                .clipShape(RoundedRectangle(cornerRadius: 16))
-                .overlay(RoundedRectangle(cornerRadius: 16).stroke(border, lineWidth: 1))
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, 20)
-        .padding(.top, 12)
-    }
-
-    private var footer: some View {
-        Text("JINGJI RABBIT · NOIR SOCIAL CLUB")
-            .font(.system(size: 9, design: .serif))
-            .italic()
-            .tracking(2.7)
-            .foregroundStyle(.white.opacity(0.2))
-            .frame(maxWidth: .infinity)
-            .padding(.top, 32)
-            .padding(.bottom, 32)
-    }
-
-    // MARK: - 动作
-
-    private func comingSoon(_ name: String? = nil) {
-        jjtShowToast((name ?? "功能") + "建设中，敬请期待")
-    }
-
-    private func commitEdit() {
-        guard let field = editingField else { return }
-        let value = editInput.trimmingCharacters(in: .whitespacesAndNewlines)
-        editingField = nil
-        switch field {
-        case .nickname:
-            guard !value.isEmpty, value != vm.user?.nickname else { return }
-            vm.update(UpdateUserReq(nickname: value))
-        case .mark:
-            guard value != vm.user?.mark else { return }
-            vm.update(UpdateUserReq(mark: value))
-        }
+    private func sectionTitle(_ title: String, top: CGFloat = 33) -> some View {
+        Text(title)
+            .font(.system(size: 17, weight: .semibold, design: .serif))
+            .tracking(1.2)
+            .foregroundStyle(Color(red: 0xF5 / 255, green: 0xEC / 255, blue: 0xE3 / 255))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 24)
+            .padding(.top, top)
     }
 }
 
