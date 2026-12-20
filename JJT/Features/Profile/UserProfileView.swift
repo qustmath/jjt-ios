@@ -3,7 +3,7 @@ import PhotosUI
 
 /// 个人主页（Space）— 对齐安卓 UserProfileScreen.kt 当前一期实现（本人 / 他人共用）
 /// 结构：封面 + 身份区（头像/纹章/昵称/位置/标签/双 Tab）+ 动态双列图流 / 资料 Tab + 他人底部固定操作栏
-/// 票 33 活动足迹 / 票 34 隐私相册 / 票 35 风物集 仅保留挂点，本票不实现实际功能。
+/// 票 33 活动入口卡与活动足迹页已接入；票 34 隐私相册 / 票 35 风物集 仅保留挂点。
 struct UserProfileView: View {
 
     let userId: Int64
@@ -28,6 +28,7 @@ struct UserProfileView: View {
     @State private var showEditProfile = false
     @State private var showMemberCenter = false
     @State private var showRealname = false
+    @State private var showActivityFootprint = false
     /// 动态列表底部哨兵全局 y（自动翻页：滚到真实底部才请求）
     @State private var bottomMarkerMinY: CGFloat = .greatestFiniteMagnitude
 
@@ -180,6 +181,10 @@ struct UserProfileView: View {
         // 实名认证（本人未实名点实名条进入）
         .fullScreenCover(isPresented: $showRealname, onDismiss: { vm.load(userId: userId) }) {
             RealnameVerifyView()
+        }
+        // 活动足迹（票 33：动态 Tab 入口卡点击进入；本人/他人共用）
+        .fullScreenCover(isPresented: $showActivityFootprint) {
+            ActivityFootprintView(userId: userId, selfHint: isSelf)
         }
         .jjtPageGestures()
     }
@@ -445,14 +450,19 @@ struct UserProfileView: View {
         .padding(.top, 20)
     }
 
-    // MARK: - 票 33/34/35 接入点（本票仅按 features 门控并渲染空视图）
+    // MARK: - 票 33/34/35 接入点
 
-    /// 票 33 接入点：活动入口卡（仅动态 Tab；profile-features.activityEntryEnabled 门控）
+    /// 票 33 接入点：活动入口卡（仅动态 Tab；profile-features.activityEntryEnabled 门控；0 项也渲染空态卡）
     @ViewBuilder
     private var activityEntryHook: some View {
-        if vm.features?.activityEntryEnabled == true {
-            // 票 33 在此接入 ActivityEntryCard（活动入口卡 → 活动足迹页）
-            EmptyView()
+        if vm.features?.activityEntryEnabled == true, let activities = vm.activities {
+            Spacer().frame(height: 24)
+            ActivityEntryCardView(
+                activities: activities,
+                fallbackCover: vm.profile?.profileBg
+            ) {
+                showActivityFootprint = true
+            }
         }
     }
 

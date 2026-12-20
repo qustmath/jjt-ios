@@ -20,6 +20,8 @@ final class UserProfileViewModel: ObservableObject {
     @Published var wallGifts: [GiftWallItem] = []
     /// 主页功能开关（profile-features；读取失败为 disabled 全 false）
     @Published var features: ProfileFeatures?
+    /// 活动足迹聚合（票 33；后台静默加载，失败保持 nil 不渲染入口卡）
+    @Published var activities: ProfileActivities?
     /// 头像框选项与保存态（本人点头像更换，对齐安卓 frameOptions/frameSaving）
     @Published var frameOptions: AvatarFrameOptions?
     @Published var frameSaving = false
@@ -53,6 +55,7 @@ final class UserProfileViewModel: ObservableObject {
         error = nil
         wallGifts = []
         features = nil
+        activities = nil
         frameOptions = nil
         frameSaving = false
 
@@ -76,6 +79,15 @@ final class UserProfileViewModel: ObservableObject {
             let fetched = try? await UserAPI.getProfileFeatures()
             guard generation == self.loadGeneration else { return }
             self.features = fetched ?? ProfileFeatures.disabled
+        }
+
+        // 活动足迹聚合：失败静默（动态 Tab 入口卡不渲染）；不阻塞首屏
+        Task {
+            let fetched = try? await UserAPI.getActivities(userId: userId)
+            guard generation == self.loadGeneration else { return }
+            if let fetched {
+                self.activities = fetched
+            }
         }
 
         // 礼物墙：失败静默（资料 Tab 不显示礼物箱）

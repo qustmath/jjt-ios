@@ -64,6 +64,71 @@ struct ProfileAlbumImage: Decodable {
     let url: String?
 }
 
+/// 活动足迹聚合（票 33；字段对齐安卓 UserProfileApi.kt ProfileActivities）
+/// 本人返回全量并带 visible 标记；他人由服务端过滤私密项，客户端只渲染返回数据。
+struct ProfileActivities: Decodable {
+    /// 服务端 JSON 字段为 self（本人视角 true）
+    let isSelf: Bool?
+    /// 仅本人视角返回：已隐藏投票信息（D12 提示条）
+    let voterHidden: Bool?
+    let total: Int?
+    let pageantEntries: [ProfilePageantEntry]?
+    let pageantVoter: ProfileVoterRank?
+    let groupEvents: [ProfileGroupEvent]?
+
+    private enum CodingKeys: String, CodingKey {
+        case isSelf = "self"
+        case voterHidden
+        case total
+        case pageantEntries
+        case pageantVoter
+        case groupEvents
+    }
+}
+
+/// 参赛作品条目（票 33）
+struct ProfilePageantEntry: Decodable, Identifiable {
+    let id: Int64
+    let activityId: Int64?
+    let cover: String?
+    let votes: Int64?
+    let rank: Int?
+    let visible: Bool?
+}
+
+/// 投票人榜摘要（票 33）
+struct ProfileVoterRank: Decodable {
+    let rank: Int?
+    let votes: Int64?
+    let visible: Bool?
+}
+
+/// 进行中组局摘要（票 33）
+struct ProfileGroupEvent: Decodable, Identifiable {
+    let id: Int64
+    let title: String?
+    let cover: String?
+    /// yyyy-MM-dd HH:mm:ss
+    let eventTime: String?
+    let location: String?
+    let currentCount: Int?
+    let participantLimit: Int?
+    let visible: Bool?
+}
+
+/// 活动可见性保存请求（票 33；scope=pageant_entry/pageant_voter/group_event）
+struct ActivityVisibilityReq: Encodable {
+    let scope: String
+    let refId: Int64
+    let visible: Bool
+
+    init(scope: String, refId: Int64 = 0, visible: Bool) {
+        self.scope = scope
+        self.refId = refId
+        self.visible = visible
+    }
+}
+
 struct FollowUser: Decodable, Identifiable {
     let userId: Int64
     let nickname: String?
@@ -175,6 +240,22 @@ extension UserAPI {
     /// 主页功能开关（活动/相册/风物集入口显隐；读取失败由调用方按全 false 处理）
     static func getProfileFeatures() async throws -> ProfileFeatures {
         try await APIClient.shared.get("app-api/member/user/profile-features")
+    }
+
+    /// 活动足迹聚合（票 33；唯一出网口，对齐安卓 UserProfileApi.getActivities）
+    static func getActivities(userId: Int64) async throws -> ProfileActivities {
+        try await APIClient.shared.get(
+            "app-api/member/profile/activities",
+            query: ["userId": String(userId)]
+        )
+    }
+
+    /// 设置单项活动可见性（票 33；对齐安卓 UserProfileApi.updateActivityVisibility）
+    static func updateActivityVisibility(scope: String, refId: Int64, visible: Bool) async throws -> Bool {
+        try await APIClient.shared.put(
+            "app-api/member/profile/activity-visibility",
+            body: ActivityVisibilityReq(scope: scope, refId: refId, visible: visible)
+        )
     }
 }
 
