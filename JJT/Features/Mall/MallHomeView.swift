@@ -20,6 +20,7 @@ struct MallHomeView: View {
     @State private var bannerDeepLink: MainTabView.DeepLinkTarget?
     @State private var catalogChannel: MallCatalogChannel?
     @State private var radishRoute: RadishRoute?
+    @State private var showWish = false
     @State private var toast: String?
 
     init(
@@ -131,6 +132,10 @@ struct MallHomeView: View {
         // 萝贝兑换列表页（票 24：未注入外部 closure 时走本地全屏页，可带入搜索词）
         .fullScreenCover(item: $radishRoute) { route in
             RadishExchangeView(initialKeyword: route.keyword)
+        }
+        // 心软的神心愿墙（票 25：未注入外部 closure 时走本地全屏页）
+        .fullScreenCover(isPresented: $showWish) {
+            WishView()
         }
     }
 
@@ -470,7 +475,7 @@ struct MallHomeView: View {
             if let onWishClick {
                 onWishClick()
             } else {
-                showToast("敬请期待")
+                showWish = true
             }
         }
     }
@@ -594,7 +599,7 @@ private enum MallGatewayKind: String, CaseIterable, Hashable {
         case .online: return "线上专属"
         case .party: return "门店专属"
         case .radish: return "萝贝兑换"
-        case .wish: return "心软的的神"
+        case .wish: return "心软的神"
         }
     }
 
