@@ -32,3 +32,25 @@ let MallSearchClearBg = mallHexColor(0x3A3235)  // #3A3235
 let MallSearchResultDim = mallHexColor(0xAFA5A8) // #AFA5A8
 let MallGroupLine = mallHexColor(0xF0EAE2, alpha: Double(0x21) / 255)     // 0x21F0EAE2
 let MallRowLine = mallHexColor(0xF0EAE2, alpha: Double(0x1A) / 255)       // 0x1AF0EAE2
+
+// 商品列表页局部 token（票 23，对齐 Android `MallCatalogScreen.kt` / `CatalogProductCard.kt`）
+let CatalogHeaderTitle = mallHexColor(0xF2E9D8)                            // #F2E9D8
+let CatalogActiveText = mallHexColor(0xF16672)                             // #F16672
+let CatalogPlaceholder = mallHexColor(0x91878A)                            // #91878A
+let CatalogSortIdle = mallHexColor(0xAFA5A8)                               // #AFA5A8
+let CatalogViewIdle = mallHexColor(0x8E8588)                               // #8E8588
+let CatalogCouponLink = mallHexColor(0xD5A2A8)                             // #D5A2A8
+let CatalogDescText = mallHexColor(0xAFA5A8)                               // #AFA5A8
+let CatalogTagText = mallHexColor(0xEF8994)                                // #EF8994
+let CatalogOriginalPrice = mallHexColor(0x8E8588)                          // #8E8588
+let CatalogDetailText = mallHexColor(0xD77A85)                             // #D77A85
+let CatalogCheckboxIdle = mallHexColor(0x655A5E)                           // #655A5E
+let CatalogFilterBg = mallHexColor(0x211D1F)                               // #211D1F
+let CatalogCardBorder = mallHexColor(0xF0EAE2, alpha: Double(0x1C) / 255)  // 0x1CF0EAE2
+let CatalogSearchBorder = mallHexColor(0xF0EAE2, alpha: Double(0x24) / 255) // 0x24F0EAE2
+let CatalogInputBorder = mallHexColor(0xF0EAE2, alpha: Double(0x29) / 255) // 0x29F0EAE2
+let CatalogTagBorder = mallHexColor(0xE4404B, alpha: Double(0x59) / 255)   // 0x59E4404B
+let CatalogDivider = mallHexColor(0xF0EAE2, alpha: Double(0x1F) / 255)     // 0x1FF0EAE2
+let CatalogFilterDivider = mallHexColor(0xF0EAE2, alpha: Double(0x17) / 255) // 0x17F0EAE2
+let CatalogActionDivider = mallHexColor(0xF0EAE2, alpha: Double(0x12) / 255) // 0x12F0EAE2
+let CatalogSoldOutBg = mallHexColor(0x181617, alpha: Double(0xD6) / 255)   // 0xD6181617

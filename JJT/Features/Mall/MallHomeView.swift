@@ -18,6 +18,7 @@ struct MallHomeView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var detailSpuId: Int64?
     @State private var bannerDeepLink: MainTabView.DeepLinkTarget?
+    @State private var catalogChannel: MallCatalogChannel?
     @State private var toast: String?
 
     init(
@@ -121,6 +122,10 @@ struct MallHomeView: View {
         // fullScreenCover 叠层：由本页承接 banner 深链目标页，返回后回到商城首页
         .fullScreenCover(item: $bannerDeepLink) { target in
             bannerDestination(target)
+        }
+        // 线上专属 / 门店专属列表页（票 23：未注入外部 closure 时走本地全屏页）
+        .fullScreenCover(item: $catalogChannel) { channel in
+            MallCatalogView(channel: channel)
         }
     }
 
@@ -341,7 +346,7 @@ struct MallHomeView: View {
                 .foregroundStyle(MallInk)
                 .lineLimit(1)
             Spacer(minLength: 0)
-            Button { onViewAllClick?() } label: {
+            Button { handleViewAllTap() } label: {
                 HStack(spacing: 4) {
                     Text("查看全部")
                         .font(.system(size: 9))
@@ -439,9 +444,17 @@ struct MallHomeView: View {
     private func handleGatewayTap(_ kind: MallGatewayKind) {
         switch kind {
         case .online:
-            onOnlineClick?()
+            if let onOnlineClick {
+                onOnlineClick()
+            } else {
+                catalogChannel = .online
+            }
         case .party:
-            onPartyClick?()
+            if let onPartyClick {
+                onPartyClick()
+            } else {
+                catalogChannel = .party
+            }
         case .radish:
             onRadishClick?()
         case .wish:
@@ -450,6 +463,14 @@ struct MallHomeView: View {
             } else {
                 showToast("敬请期待")
             }
+        }
+    }
+
+    private func handleViewAllTap() {
+        if let onViewAllClick {
+            onViewAllClick()
+        } else {
+            catalogChannel = .online
         }
     }
 
