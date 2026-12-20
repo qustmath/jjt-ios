@@ -22,6 +22,8 @@ final class UserProfileViewModel: ObservableObject {
     @Published var features: ProfileFeatures?
     /// 活动足迹聚合（票 33；后台静默加载，失败保持 nil 不渲染入口卡）
     @Published var activities: ProfileActivities?
+    /// 风物集聚合（票 35；开关开启时后台静默加载，失败保持 nil 只展示静态封面）
+    @Published var fengwuji: FengwujiResp?
     /// 头像框选项与保存态（本人点头像更换，对齐安卓 frameOptions/frameSaving）
     @Published var frameOptions: AvatarFrameOptions?
     @Published var frameSaving = false
@@ -56,6 +58,7 @@ final class UserProfileViewModel: ObservableObject {
         wallGifts = []
         features = nil
         activities = nil
+        fengwuji = nil
         frameOptions = nil
         frameSaving = false
 
@@ -75,10 +78,18 @@ final class UserProfileViewModel: ObservableObject {
         }
 
         // 功能开关：读取失败静默按全 false（不抛错、不阻塞主页）
+        // 风物集入口先按开关显隐（静态封面），仅开关为 true 时再后台拉聚合计数；失败静默保持 nil
         Task {
             let fetched = try? await UserAPI.getProfileFeatures()
             guard generation == self.loadGeneration else { return }
-            self.features = fetched ?? ProfileFeatures.disabled
+            let resolved = fetched ?? ProfileFeatures.disabled
+            self.features = resolved
+            guard resolved.fengwujiEnabled == true else { return }
+            let data = try? await UserAPI.getFengwuji(userId: userId)
+            guard generation == self.loadGeneration else { return }
+            if let data {
+                self.fengwuji = data
+            }
         }
 
         // 活动足迹聚合：失败静默（动态 Tab 入口卡不渲染）；不阻塞首屏

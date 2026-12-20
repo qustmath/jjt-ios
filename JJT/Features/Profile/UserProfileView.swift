@@ -30,6 +30,7 @@ struct UserProfileView: View {
     @State private var showRealname = false
     @State private var showActivityFootprint = false
     @State private var showAlbum = false
+    @State private var showFengwuji = false
     /// 动态列表底部哨兵全局 y（自动翻页：滚到真实底部才请求）
     @State private var bottomMarkerMinY: CGFloat = .greatestFiniteMagnitude
 
@@ -190,6 +191,10 @@ struct UserProfileView: View {
         // 隐私相册（票 34：资料 Tab 区块进入；返回后重拉 profile 刷新区块/顺序/数量）
         .fullScreenCover(isPresented: $showAlbum, onDismiss: { vm.load(userId: userId) }) {
             ProfileAlbumView(userId: userId, selfHint: isSelf)
+        }
+        // 风物集星系（票 35：动态 Tab 入口卡点击进入；返回后重拉主页刷新计数）
+        .fullScreenCover(isPresented: $showFengwuji, onDismiss: { vm.load(userId: userId) }) {
+            FengwujiGalaxyView(userId: userId)
         }
         .jjtPageGestures()
     }
@@ -472,11 +477,14 @@ struct UserProfileView: View {
     }
 
     /// 票 35 接入点：风物集大卡（仅动态 Tab；profile-features.fengwujiEnabled 门控）
+    /// 开关为 true 时聚合数据缺失/失败仍展示静态封面卡（只隐藏动态计数）。
     @ViewBuilder
     private var fengwujiHook: some View {
         if vm.features?.fengwujiEnabled == true {
-            // 票 35 在此接入 FengwujiEntryCard（风物集星系入口）
-            EmptyView()
+            Spacer().frame(height: 24)
+            FengwujiEntryCardView(data: vm.fengwuji) {
+                showFengwuji = true
+            }
         }
     }
 

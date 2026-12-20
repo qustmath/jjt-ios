@@ -139,6 +139,108 @@ struct ActivityVisibilityReq: Encodable {
     }
 }
 
+// MARK: - 风物集聚合（票 35；字段对齐安卓 FengwujiApi.kt，供票 36 复用）
+// 所有字段可选、缺省宽容解码；lit/total 只消费服务端返回值，客户端不计算/不写死。
+
+/// 风物集聚合响应（服务端已按 viewer 裁剪：他人勋章仅已获得、测验仅 visible=1）
+struct FengwujiResp: Decodable {
+    /// 服务端 JSON 字段为 self（本人视角 true）
+    let isSelf: Bool?
+    let litTotal: Int?
+    let total: Int?
+    let stores: FengwujiStoreModule?
+    let knowledge: FengwujiKnowledgeModule?
+    let orders: FengwujiOrderModule?
+    let badges: FengwujiBadgeModule?
+    let quiz: FengwujiQuizModule?
+
+    private enum CodingKeys: String, CodingKey {
+        case isSelf = "self"
+        case litTotal, total, stores, knowledge, orders, badges, quiz
+    }
+}
+
+struct FengwujiStoreModule: Decodable {
+    let lit: Int?
+    let total: Int?
+    let cards: [FengwujiStoreCard]?
+}
+
+struct FengwujiStoreCard: Decodable {
+    let cityCode: Int?
+    let cityName: String?
+    let cover: String?
+    let count: Int64?
+    let lastSuccessAt: String?
+}
+
+struct FengwujiKnowledgeModule: Decodable {
+    let lit: Int?
+    let total: Int?
+    let cards: [FengwujiKnowledgeCard]?
+}
+
+struct FengwujiKnowledgeCard: Decodable {
+    let courseId: Int64?
+    let name: String?
+    let cover: String?
+    let teacherName: String?
+    let unlockTime: String?
+}
+
+struct FengwujiOrderModule: Decodable {
+    let lit: Int?
+    let total: Int?
+    let cards: [FengwujiOrderCard]?
+}
+
+struct FengwujiOrderCard: Decodable {
+    let spuId: Int64?
+    let spuName: String?
+    let picUrl: String?
+    let count: Int?
+    let verifyDate: String?
+}
+
+struct FengwujiBadgeModule: Decodable {
+    let lit: Int?
+    let total: Int?
+    let cards: [FengwujiBadgeCard]?
+    let groups: [FengwujiBadgeGroup]?
+}
+
+struct FengwujiBadgeGroup: Decodable {
+    let windGroup: String?
+    let lit: Int?
+    let total: Int?
+}
+
+struct FengwujiBadgeCard: Decodable {
+    let badgeId: Int64?
+    let windGroup: String?
+    let name: String?
+    let icon: String?
+    let rarity: String?
+    let stages: Int?
+    let stage: Int?
+    let owned: Bool?
+    let acquiredAt: String?
+}
+
+struct FengwujiQuizModule: Decodable {
+    let lit: Int?
+    let total: Int?
+    let cards: [FengwujiQuizCard]?
+}
+
+struct FengwujiQuizCard: Decodable {
+    let quizId: Int64?
+    let name: String?
+    let label: String?
+    let visible: Bool?
+    let updatedAt: String?
+}
+
 struct FollowUser: Decodable, Identifiable {
     let userId: Int64
     let nickname: String?
@@ -256,6 +358,14 @@ extension UserAPI {
     static func getActivities(userId: Int64) async throws -> ProfileActivities {
         try await APIClient.shared.get(
             "app-api/member/profile/activities",
+            query: ["userId": String(userId)]
+        )
+    }
+
+    /// 风物集聚合（票 35；对齐安卓 FengwujiApi.getFengwuji。服务端已按 viewer 裁剪）
+    static func getFengwuji(userId: Int64) async throws -> FengwujiResp {
+        try await APIClient.shared.get(
+            "app-api/member/profile/fengwuji",
             query: ["userId": String(userId)]
         )
     }
