@@ -156,15 +156,15 @@ func formatWindDate(raw: String?) -> String? {
 func buildWindCards(moduleId: String, data: FengwujiResp) -> [WindCardUi] {
     switch moduleId {
     case "stores":
-        return buildStoreCards(data)
+        return buildStoreCards(data: data)
     case "knowledge":
-        return buildKnowledgeCards(data)
+        return buildKnowledgeCards(data: data)
     case "orders":
-        return buildOrderCards(data)
+        return buildOrderCards(data: data)
     case "medals":
-        return buildBadgeCards(data)
+        return buildBadgeCards(data: data)
     case "tests":
-        return buildQuizCards(data)
+        return buildQuizCards(data: data)
     default:
         return []
     }
@@ -364,8 +364,8 @@ private func buildQuizCards(data: FengwujiResp) -> [WindCardUi] {
             eyebrow: "属性测试 · 最近一次结果",
             subtitle: quiz.label ?? "已完成",
             dateText: formatWindDate(raw: quiz.updatedAt),
-            quizVisible: quiz.visible == true,
-            caption: "每一次作答，都是认识自己的另一种方式"
+            caption: "每一次作答，都是认识自己的另一种方式",
+            quizVisible: quiz.visible == true
         )
     }
     if !cards.isEmpty {
