@@ -5,11 +5,39 @@ import SwiftUI
 struct CoinRechargeView: View {
 
     var onBack: (() -> Void)? = nil
+    /// 从心愿余额不足进入时：预填自定义金额 = 差额兔币数对应元金额；0 表示普通钱包进入
+    var prefillCoins: Int = 0
+    /// 从心愿进入时的来源心愿 ID（0 表示非心愿来源）
+    var fromWishId: Int64 = 0
+    /// 从心愿进入且充值成功后点击「返回继续完成心愿」的回调
+    var onReturnToWish: (() -> Void)? = nil
 
     @StateObject private var vm = CoinRechargeViewModel()
     @Environment(\.dismiss) private var dismiss
     @Environment(\.scenePhase) private var scenePhase
-    @State private var customYuan = ""
+    @State private var customYuan: String
+    @State private var showWishSuccess = false
+
+    init(
+        onBack: (() -> Void)? = nil,
+        prefillCoins: Int = 0,
+        fromWishId: Int64 = 0,
+        onReturnToWish: (() -> Void)? = nil
+    ) {
+        self.onBack = onBack
+        self.prefillCoins = prefillCoins
+        self.fromWishId = fromWishId
+        self.onReturnToWish = onReturnToWish
+        _customYuan = State(initialValue: CoinRechargeLogic.formatPrefillYuan(prefillCoins))
+    }
+
+    private var prefillYuan: String {
+        CoinRechargeLogic.formatPrefillYuan(prefillCoins)
+    }
+
+    private var isFromWish: Bool {
+        fromWishId > 0
+    }
 
     var body: some View {
         ZStack {
@@ -17,7 +45,9 @@ struct CoinRechargeView: View {
             VStack(spacing: 0) {
                 topBar
 
-                if vm.isLoading {
+                if showWishSuccess {
+                    WishRechargeSuccessContent(onReturn: handleReturnToWish)
+                } else if vm.isLoading {
                     Spacer()
                     ProgressView().tint(Noir.gold)
                     Spacer()
@@ -52,11 +82,15 @@ struct CoinRechargeView: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { vm.onResumeFromPay() }
         }
-        // 成功 → 提示 + 返回
+        // 成功 → 提示 + 返回（心愿来源停留在「返回继续完成心愿」成功态）
         .onChange(of: vm.success) { _, ok in
-            if ok {
-                jjtShowToast("充值成功，兔币已到账")
-                if let onBack { onBack() } else { dismiss() }
+            guard ok else { return }
+            jjtShowToast("充值成功，兔币已到账")
+            if isFromWish {
+                showWishSuccess = true
+                vm.consumeSuccess()
+            } else {
+                handleNormalBack()
             }
         }
         .alert("提示", isPresented: Binding(
@@ -96,7 +130,7 @@ struct CoinRechargeView: View {
         VStack(spacing: 0) {
             HStack {
                 Button {
-                    if let onBack { onBack() } else { dismiss() }
+                    handleTopBack()
                 } label: {
                     Image(systemName: "chevron.left")
                         .font(.system(size: 16, weight: .medium))
@@ -173,6 +207,13 @@ struct CoinRechargeView: View {
 
     private var customSection: some View {
         VStack(spacing: 12) {
+            if prefillCoins > 0 {
+                Text("已按心愿差额预填 \(prefillYuan) 元（\(prefillCoins) 兔币），可修改金额或选择套餐")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Noir.crimsonHot)
+                    .lineSpacing(4)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
             HStack(spacing: 10) {
                 TextField("自定义金额（元）", text: $customYuan)
                     .keyboardType(.decimalPad)
@@ -183,8 +224,13 @@ struct CoinRechargeView: View {
             }
 
             Button {
-                if let yuan = Double(customYuan), yuan > 0 {
-                    vm.payCustom(coins: Int(yuan * 10))
+                let trimmedYuan = customYuan.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmedYuan.isEmpty {
+                    if let coins = CoinRechargeLogic.parseYuanToCoins(trimmedYuan), coins > 0 {
+                        vm.payCustom(coins: coins)
+                    } else {
+                        vm.error = "请输入正确的充值金额（最小 0.1 元）"
+                    }
                 } else if vm.selectedPackageId != nil {
                     vm.pay()
                 } else {
@@ -214,6 +260,80 @@ struct CoinRechargeView: View {
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.top, 20)
+    }
+
+    // MARK: - 返回交互
+
+    private func handleNormalBack() {
+        if let handler = onBack {
+            handler()
+        } else {
+            dismiss()
+        }
+    }
+
+    private func handleReturnToWish() {
+        if let handler = onReturnToWish {
+            handler()
+        } else if let backHandler = onBack {
+            backHandler()
+        } else {
+            dismiss()
+        }
+    }
+
+    private func handleTopBack() {
+        if showWishSuccess {
+            handleReturnToWish()
+        } else {
+            handleNormalBack()
+        }
+    }
+}
+
+/// 从心愿充值成功的明确返回态：「返回继续完成心愿」带回原心愿
+private struct WishRechargeSuccessContent: View {
+
+    let onReturn: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            LucideIcon(name: "ic_lucide_check", size: 40, color: Noir.crimsonHot)
+            Spacer().frame(height: 14)
+            Text("充值成功")
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(.white)
+                .lineLimit(1)
+            Spacer().frame(height: 8)
+            Text("兔币已到账，返回原心愿后可继续完成心愿")
+                .font(.system(size: 13))
+                .foregroundStyle(.white.opacity(0.45))
+                .multilineTextAlignment(.center)
+                .lineSpacing(5)
+                .padding(.horizontal, 24)
+            Spacer().frame(height: 24)
+            Button(action: onReturn) {
+                Text("返回继续完成心愿")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 14)
+                    .background(
+                        LinearGradient(
+                            colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine],
+                            startPoint: .topLeading,
+                            endPoint: .bottomTrailing
+                        )
+                    )
+                    .clipShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 24)
+            .accessibilityLabel("返回继续完成心愿")
+            Spacer()
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
@@ -324,5 +444,6 @@ final class CoinRechargeViewModel: ObservableObject {
     }
 
     func clearError() { error = nil }
+    func consumeSuccess() { success = false }
     func consumePendingConfirm() { pendingConfirm = false }
 }

@@ -58,6 +58,65 @@ struct WishInfo: Decodable, Identifiable {
         case productAvailable, createTime
     }
 
+    /// 完整构造（用于完成接口成功后详情查询失败时的服务端确认兜底，不本地伪造）
+    init(
+        id: Int64,
+        ownerUserId: Int64?,
+        ownerNickname: String?,
+        ownerAvatar: String?,
+        ownerCity: String?,
+        spuId: Int64?,
+        skuId: Int64?,
+        productName: String?,
+        skuSpecText: String?,
+        picUrl: String?,
+        priceFen: Int,
+        requiredRabbitCoin: Int?,
+        deliveryType: Int?,
+        receiverName: String?,
+        receiverMobile: String?,
+        receiverAreaId: Int?,
+        receiverAreaName: String?,
+        receiverDetailAddress: String?,
+        pickUpStoreId: Int64?,
+        pickUpStoreName: String?,
+        note: String?,
+        status: Int,
+        completedByUserId: Int64?,
+        completedAt: String?,
+        orderId: Int64?,
+        productAvailable: Bool?,
+        createTime: String?
+    ) {
+        self.id = id
+        self.ownerUserId = ownerUserId
+        self.ownerNickname = ownerNickname
+        self.ownerAvatar = ownerAvatar
+        self.ownerCity = ownerCity
+        self.spuId = spuId
+        self.skuId = skuId
+        self.productName = productName
+        self.skuSpecText = skuSpecText
+        self.picUrl = picUrl
+        self.priceFen = priceFen
+        self.requiredRabbitCoin = requiredRabbitCoin
+        self.deliveryType = deliveryType
+        self.receiverName = receiverName
+        self.receiverMobile = receiverMobile
+        self.receiverAreaId = receiverAreaId
+        self.receiverAreaName = receiverAreaName
+        self.receiverDetailAddress = receiverDetailAddress
+        self.pickUpStoreId = pickUpStoreId
+        self.pickUpStoreName = pickUpStoreName
+        self.note = note
+        self.status = status
+        self.completedByUserId = completedByUserId
+        self.completedAt = completedAt
+        self.orderId = orderId
+        self.productAvailable = productAvailable
+        self.createTime = createTime
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         id = try c.decodeIfPresent(Int64.self, forKey: .id) ?? 0
@@ -87,6 +146,68 @@ struct WishInfo: Decodable, Identifiable {
         orderId = try c.decodeIfPresent(Int64.self, forKey: .orderId)
         productAvailable = try c.decodeIfPresent(Bool.self, forKey: .productAvailable)
         createTime = try c.decodeLenientString(forKey: .createTime)
+    }
+}
+
+extension WishInfo {
+    /// 完成接口成功后详情查询失败的服务端确认兜底：
+    /// 状态/订单/完成人/完成时间/所需兔币来自 complete 响应 + 旧详情，不本地凭空伪造。
+    func applyingServerConfirmedCompletion(_ response: WishCompleteResp) -> WishInfo {
+        WishInfo(
+            id: id,
+            ownerUserId: response.ownerUserId ?? ownerUserId,
+            ownerNickname: ownerNickname,
+            ownerAvatar: ownerAvatar,
+            ownerCity: ownerCity,
+            spuId: spuId,
+            skuId: skuId,
+            productName: productName,
+            skuSpecText: skuSpecText,
+            picUrl: picUrl,
+            priceFen: priceFen,
+            requiredRabbitCoin: response.requiredRabbitCoin ?? requiredRabbitCoin,
+            deliveryType: deliveryType,
+            receiverName: receiverName,
+            receiverMobile: receiverMobile,
+            receiverAreaId: receiverAreaId,
+            receiverAreaName: receiverAreaName,
+            receiverDetailAddress: receiverDetailAddress,
+            pickUpStoreId: pickUpStoreId,
+            pickUpStoreName: pickUpStoreName,
+            note: note,
+            status: WishConst.statusCompleted,
+            completedByUserId: response.completedByUserId ?? completedByUserId,
+            completedAt: response.completedAt ?? completedAt,
+            orderId: response.orderId ?? orderId,
+            productAvailable: productAvailable,
+            createTime: createTime
+        )
+    }
+}
+
+/// 完成心愿响应（AppWishCompleteRespVO）：可选宽容解码，完成/扣款状态全部以服务端为准
+struct WishCompleteResp: Decodable {
+    let wishId: Int64?
+    let orderId: Int64?
+    let orderNo: String?
+    let ownerUserId: Int64?
+    let requiredRabbitCoin: Int?
+    let completedAt: String?
+    let completedByUserId: Int64?
+
+    private enum CodingKeys: String, CodingKey {
+        case wishId, orderId, orderNo, ownerUserId, requiredRabbitCoin, completedAt, completedByUserId
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        wishId = try c.decodeIfPresent(Int64.self, forKey: .wishId)
+        orderId = try c.decodeIfPresent(Int64.self, forKey: .orderId)
+        orderNo = try c.decodeIfPresent(String.self, forKey: .orderNo)
+        ownerUserId = try c.decodeIfPresent(Int64.self, forKey: .ownerUserId)
+        requiredRabbitCoin = try c.decodeIfPresent(Int.self, forKey: .requiredRabbitCoin)
+        completedAt = try c.decodeLenientString(forKey: .completedAt)
+        completedByUserId = try c.decodeIfPresent(Int64.self, forKey: .completedByUserId)
     }
 }
 
@@ -186,6 +307,14 @@ enum WishAPI {
     static func delete(id: Int64) async throws -> Bool {
         try await APIClient.shared.delete(
             "app-api/trade/wish/delete",
+            query: ["id": "\(id)"]
+        )
+    }
+
+    /// 完成心愿（仅非本人 B 对 open 心愿；成功同事务生成正式心愿订单并扣 B 兔币；幂等）
+    static func complete(id: Int64) async throws -> WishCompleteResp {
+        try await APIClient.shared.post(
+            "app-api/trade/wish/complete",
             query: ["id": "\(id)"]
         )
     }

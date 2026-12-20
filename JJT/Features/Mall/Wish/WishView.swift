@@ -18,6 +18,9 @@ struct WishView: View {
     @State private var createRoute: WishCreateRoute?
     @State private var suppressCreateDismissRefresh = false
     @State private var productRoute: WishProductRoute?
+    @State private var rechargeRoute: WishRechargeRoute?
+    @State private var rechargeOriginWishId: Int64?
+    @State private var orderRoute: WishOrderRoute?
 
     init(
         initialView: WishViewMode = .all,
@@ -84,7 +87,18 @@ struct WishView: View {
                     onDelete: { vm.requestDelete(wish) },
                     onHelp: { handleHelp(wish) },
                     onShare: { handleShare(wish) },
-                    onProduct: { openProduct(wish) }
+                    onProduct: { openProduct(wish) },
+                    onOrder: { handleOrder(wish) }
+                )
+            }
+
+            if vm.state.payment.visible {
+                WishPaymentOverlay(
+                    state: vm.state.payment,
+                    onDismiss: { vm.dismissPayment() },
+                    onRetry: { vm.retryPayment() },
+                    onConfirm: { vm.confirmPayment() },
+                    onRecharge: handleRecharge
                 )
             }
 
@@ -101,6 +115,9 @@ struct WishView: View {
         }
         .onAppear {
             vm.start(initialView: initialView, initialWishId: initialWishId ?? 0)
+        }
+        .onDisappear {
+            vm.handlePageDisappear()
         }
         .onChange(of: vm.state.message) { _, newMessage in
             guard let newMessage, !newMessage.isEmpty else { return }
@@ -133,6 +150,27 @@ struct WishView: View {
             vm.refreshCurrentView()
         }) { route in
             SpuDetailView(spuId: route.spuId)
+        }
+        .fullScreenCover(item: $rechargeRoute, onDismiss: {
+            if let wishId = rechargeOriginWishId {
+                rechargeOriginWishId = nil
+                vm.onReturnedFromRecharge(wishId)
+            }
+        }) { route in
+            CoinRechargeView(
+                onBack: { rechargeRoute = nil },
+                prefillCoins: route.prefillCoins,
+                fromWishId: route.wishId,
+                onReturnToWish: { rechargeRoute = nil }
+            )
+        }
+        .fullScreenCover(item: $orderRoute, onDismiss: {
+            vm.refreshCurrentView()
+            if let detailId = vm.state.detail?.id {
+                vm.openDetail(detailId)
+            }
+        }) { route in
+            OrderDetailView(orderId: route.orderId)
         }
     }
 
@@ -196,8 +234,21 @@ struct WishView: View {
         if let handler = onHelpClick {
             handler(wish)
         } else {
-            showToast("支付功能即将开放")
+            vm.openPayment(wish)
         }
+    }
+
+    private func handleRecharge() {
+        guard let target = vm.prepareRecharge() else { return }
+        rechargeOriginWishId = target.wishId
+        rechargeRoute = WishRechargeRoute(wishId: target.wishId, prefillCoins: target.shortfallCoins)
+    }
+
+    private func handleOrder(_ wish: WishInfo) {
+        guard wish.status == WishConst.statusCompleted,
+              let orderId = wish.orderId,
+              orderId > 0 else { return }
+        orderRoute = WishOrderRoute(orderId: orderId)
     }
 
     private func handleShare(_ wish: WishInfo) {
@@ -239,6 +290,17 @@ private struct WishCreateRoute: Identifiable {
 private struct WishProductRoute: Identifiable {
     let id = UUID()
     let spuId: Int64
+}
+
+private struct WishRechargeRoute: Identifiable {
+    let id = UUID()
+    let wishId: Int64
+    let prefillCoins: Int
+}
+
+private struct WishOrderRoute: Identifiable {
+    let id = UUID()
+    let orderId: Int64
 }
 
 // MARK: - 公开心愿墙
@@ -709,6 +771,7 @@ private struct WishDetailOverlay: View {
     let onHelp: () -> Void
     let onShare: () -> Void
     let onProduct: () -> Void
+    let onOrder: () -> Void
 
     @State private var contentHeight: CGFloat = 0
 
@@ -897,6 +960,10 @@ private struct WishDetailOverlay: View {
             onShare: onShare,
             onHelp: onHelp
         )
+        // 已完成心愿（有 orderId）：A/B 均可查看订单详情
+        if wish.status == WishConst.statusCompleted, (wish.orderId ?? 0) > 0 {
+            DetailOrderButton(onClick: onOrder)
+        }
         secondaryActionsSection
     }
 
@@ -1118,6 +1185,31 @@ private struct DetailPrimaryButton: View {
         case .completed, .unavailable:
             break
         }
+    }
+}
+
+private struct DetailOrderButton: View {
+    let onClick: () -> Void
+
+    var body: some View {
+        Button(action: onClick) {
+            HStack(spacing: 5) {
+                LucideIcon(name: "ic_lucide_shopping_bag", size: 14, color: WishColors.acidBright)
+                Text("查看订单")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(WishColors.acidBright)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, minHeight: 42)
+            .background(WishColors.panelDeep)
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .overlay(RoundedRectangle(cornerRadius: 8).stroke(WishColors.acid, lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("查看订单")
+        .padding(.horizontal, 17)
+        .padding(.top, 8)
     }
 }
 

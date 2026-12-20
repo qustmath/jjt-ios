@@ -37,10 +37,13 @@ struct OrderListItem: Decodable, Identifiable {
     let createTime: String?
     let payOrderId: Int64?
     let payPrice: Int?
+    // 心愿订单编号（非空=心愿订单）与受益人（发起人 A）用户编号
+    let wishId: Int64?
+    let beneficiaryUserId: Int64?
     let items: [OrderItemInfo]?
 
     private enum CodingKeys: String, CodingKey {
-        case id, no, status, productCount, createTime, payOrderId, payPrice, items
+        case id, no, status, productCount, createTime, payOrderId, payPrice, wishId, beneficiaryUserId, items
     }
 
     init(from decoder: Decoder) throws {
@@ -52,6 +55,8 @@ struct OrderListItem: Decodable, Identifiable {
         createTime = decodeFlexString(c, for: .createTime)
         payOrderId = try c.decodeIfPresent(Int64.self, forKey: .payOrderId)
         payPrice = try c.decodeIfPresent(Int.self, forKey: .payPrice)
+        wishId = try c.decodeIfPresent(Int64.self, forKey: .wishId)
+        beneficiaryUserId = try c.decodeIfPresent(Int64.self, forKey: .beneficiaryUserId)
         items = try c.decodeIfPresent([OrderItemInfo].self, forKey: .items)
     }
 }
@@ -95,6 +100,7 @@ struct OrderDetail: Decodable {
     let refundStatus: Int?
     let groupEventLockId: Int64?
     let wishId: Int64?
+    let beneficiaryUserId: Int64?
     let items: [OrderItemInfo]?
 
     private enum CodingKeys: String, CodingKey {
@@ -105,7 +111,7 @@ struct OrderDetail: Decodable {
         case receiverName, receiverMobile, receiverAreaName, receiverDetailAddress
         case rabbitCoinPrice, radishCoinPrice
         case couponPrice, pointPrice, vipPrice, adjustPrice
-        case useRabbitCoin, useRadishCoin, refundStatus, groupEventLockId, wishId
+        case useRabbitCoin, useRadishCoin, refundStatus, groupEventLockId, wishId, beneficiaryUserId
         case items
     }
 
@@ -146,6 +152,7 @@ struct OrderDetail: Decodable {
         refundStatus = try c.decodeIfPresent(Int.self, forKey: .refundStatus)
         groupEventLockId = try c.decodeIfPresent(Int64.self, forKey: .groupEventLockId)
         wishId = try c.decodeIfPresent(Int64.self, forKey: .wishId)
+        beneficiaryUserId = try c.decodeIfPresent(Int64.self, forKey: .beneficiaryUserId)
         items = try c.decodeIfPresent([OrderItemInfo].self, forKey: .items)
     }
 }
@@ -165,6 +172,89 @@ func orderStatusText(_ status: Int?) -> String {
     case 30: return "已完成"
     case 40, 60, 61, 62, 63: return "已取消"
     default: return "售后/其他"
+    }
+}
+
+// MARK: - 心愿订单角色 / 动作纯逻辑（对齐安卓 OrderListViewModel.kt）
+
+/// 心愿订单角色：none=普通订单，beneficiary=受益人 A，payer=付款人 B（只读）
+enum WishOrderRole: Equatable {
+    case none
+    case beneficiary
+    case payer
+}
+
+/// 心愿订单角色判定：wishId 非空即心愿订单；
+/// beneficiaryUserId 等于当前登录人 → A（受益人）；否则为 B（付款人，只读）。
+/// currentUserId 为 nil 时按非受益人处理（付款人只读兜底）。
+func wishOrderRole(
+    wishId: Int64?,
+    beneficiaryUserId: Int64?,
+    currentUserId: Int64?
+) -> WishOrderRole {
+    guard wishId != nil else { return .none }
+    if let beneficiaryUserId, let currentUserId, beneficiaryUserId == currentUserId {
+        return .beneficiary
+    }
+    return .payer
+}
+
+/// 订单详情底部动作（iOS 订单详情支持取消 / 去支付 / 确认收货）
+enum OrderDetailAction: Equatable, Hashable {
+    case cancel
+    case pay
+    case receive
+}
+
+/// 订单详情动作：普通订单保持原状态机；心愿订单不允许退款/取消/删除/售后/评价，
+/// B（付款人）只读不展示任何写操作；A（受益人）仅待收货（status=20）时确认收货。
+func orderDetailActions(
+    status: Int?,
+    wishId: Int64?,
+    beneficiaryUserId: Int64?,
+    currentUserId: Int64?
+) -> [OrderDetailAction] {
+    let role = wishOrderRole(wishId: wishId, beneficiaryUserId: beneficiaryUserId, currentUserId: currentUserId)
+    if role == .none {
+        switch status {
+        case 0:
+            return [.cancel, .pay]
+        case 20:
+            return [.receive]
+        default:
+            return []
+        }
+    }
+    switch status {
+    case 20:
+        return role == .beneficiary ? [.receive] : []
+    default:
+        return []
+    }
+}
+
+/// 自提核销码区仅在有核销码时展示（心愿订单 B 后端返回 nil/空 → 不渲染空块；A 正常展示）
+func shouldShowPickUpVerifyCode(deliveryType: Int?, pickUpVerifyCode: String?) -> Bool {
+    guard deliveryType == 2 else { return false }
+    let code = (pickUpVerifyCode ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return !code.isEmpty
+}
+
+/// 订单列表/详情的心愿订单标识（wishId 非空时展示，对齐安卓 WishOrderTag）
+private struct WishOrderTag: View {
+    var body: some View {
+        Text("心愿订单")
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(Noir.goldLight)
+            .lineLimit(1)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(Noir.gold.opacity(Double(0x33) / 255))
+            .clipShape(RoundedRectangle(cornerRadius: 4))
+            .overlay(
+                RoundedRectangle(cornerRadius: 4)
+                    .stroke(Noir.gold.opacity(Double(0x99) / 255), lineWidth: 1)
+            )
     }
 }
 
@@ -477,7 +567,9 @@ struct OrderListView: View {
         .fullScreenCover(isPresented: Binding(
             get: { detailId != nil },
             set: { if !$0 { detailId = nil } }
-        )) {
+        ), onDismiss: {
+            vm.load()
+        }) {
             if let id = detailId {
                 OrderDetailView(orderId: id)
             }
@@ -493,6 +585,9 @@ private struct OrderRow: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
+                if order.wishId != nil {
+                    WishOrderTag()
+                }
                 Text(order.createTime ?? "")
                     .font(.system(size: 11))
                     .foregroundStyle(Noir.textFaint)
@@ -629,10 +724,13 @@ struct OrderDetailView: View {
                     ScrollView {
                         VStack(spacing: 14) {
                             // 状态
-                            HStack {
+                            HStack(spacing: 8) {
                                 Text(orderStatusText(o.status))
                                     .font(.system(size: 18, weight: .bold, design: .serif))
                                     .foregroundStyle(Noir.goldText)
+                                if o.wishId != nil {
+                                    WishOrderTag()
+                                }
                                 Spacer()
                             }
 
@@ -655,8 +753,9 @@ struct OrderDetailView: View {
                                 .cardStyle()
                             }
 
-                            // 自提核销码（到店出示；deliveryType==2 且服务端已发码）
-                            if o.deliveryType == 2, let code = o.pickUpVerifyCode, !code.isEmpty {
+                            // 自提核销码（到店出示；deliveryType==2 且服务端已发码；B 无码不渲染空块）
+                            if shouldShowPickUpVerifyCode(deliveryType: o.deliveryType, pickUpVerifyCode: o.pickUpVerifyCode),
+                               let code = o.pickUpVerifyCode, !code.isEmpty {
                                 PickUpVerifyCodeCard(code: code, store: vm.pickUpStore, verifyDeadline: o.verifyDeadline)
                             }
 
@@ -759,6 +858,17 @@ struct OrderDetailView: View {
                                 line("商品金额", fen: o.totalPrice)
                                 line("运费", fen: o.deliveryPrice)
                                 if (o.discountPrice ?? 0) > 0 { line("优惠", fen: -(o.discountPrice ?? 0)) }
+                                if o.wishId != nil, (o.rabbitCoinPrice ?? 0) > 0 {
+                                    HStack {
+                                        Text("兔币抵扣")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(.white.opacity(0.5))
+                                        Spacer()
+                                        Text("-¥\(fenToYuan(o.rabbitCoinPrice))（\(o.useRabbitCoin ?? 0) 兔币）")
+                                            .font(.system(size: 12))
+                                            .foregroundStyle(Noir.ivory)
+                                    }
+                                }
                                 HStack {
                                     Spacer()
                                     Text("实付 ")
@@ -784,37 +894,17 @@ struct OrderDetailView: View {
                         .padding(16)
                     }
 
-                    // 底部操作（待付款：去支付/取消；已发货：确认收货）
-                    if o.status == 0 || o.status == 20 {
+                    // 底部操作：普通订单保持原状态机；心愿订单按角色限制（B 只读，A 仅待收货可确认收货）
+                    let detailActions = orderDetailActions(
+                        status: o.status,
+                        wishId: o.wishId,
+                        beneficiaryUserId: o.beneficiaryUserId,
+                        currentUserId: TokenManager.shared.userId
+                    )
+                    if !detailActions.isEmpty {
                         HStack(spacing: 12) {
-                            if o.status == 0 {
-                                Button { vm.cancel(id: o.id) } label: {
-                                    Text("取消订单")
-                                        .font(.system(size: 13))
-                                        .foregroundStyle(.white.opacity(0.6))
-                                        .padding(.horizontal, 18)
-                                        .padding(.vertical, 10)
-                                        .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1))
-                                }
-                                if let payId = o.payOrderId {
-                                    Button { payOrder = (payId, o.payPrice ?? 0) } label: {
-                                        Text("去支付")
-                                            .font(.system(size: 14, weight: .semibold))
-                                            .foregroundStyle(.white)
-                                            .frame(maxWidth: .infinity)
-                                            .padding(.vertical, 11)
-                                            .background(Capsule().fill(LinearGradient(colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine], startPoint: .leading, endPoint: .trailing)))
-                                    }
-                                }
-                            } else {
-                                Button { vm.receive(id: o.id) } label: {
-                                    Text("确认收货")
-                                        .font(.system(size: 14, weight: .semibold))
-                                        .foregroundStyle(.white)
-                                        .frame(maxWidth: .infinity)
-                                        .padding(.vertical, 11)
-                                        .background(Capsule().fill(LinearGradient(colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine], startPoint: .leading, endPoint: .trailing)))
-                                }
+                            ForEach(detailActions, id: \.self) { action in
+                                detailActionButton(action, order: o)
                             }
                         }
                         .padding(.horizontal, 16)
@@ -868,6 +958,41 @@ struct OrderDetailView: View {
         Task {
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             await MainActor.run { withAnimation { toast = nil } }
+        }
+    }
+
+    @ViewBuilder
+    private func detailActionButton(_ action: OrderDetailAction, order o: OrderDetail) -> some View {
+        switch action {
+        case .cancel:
+            Button { vm.cancel(id: o.id) } label: {
+                Text("取消订单")
+                    .font(.system(size: 13))
+                    .foregroundStyle(.white.opacity(0.6))
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 10)
+                    .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1))
+            }
+        case .pay:
+            if let payId = o.payOrderId {
+                Button { payOrder = (payId, o.payPrice ?? 0) } label: {
+                    Text("去支付")
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 11)
+                        .background(Capsule().fill(LinearGradient(colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine], startPoint: .leading, endPoint: .trailing)))
+                }
+            }
+        case .receive:
+            Button { vm.receive(id: o.id) } label: {
+                Text("确认收货")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 11)
+                    .background(Capsule().fill(LinearGradient(colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine], startPoint: .leading, endPoint: .trailing)))
+            }
         }
     }
 

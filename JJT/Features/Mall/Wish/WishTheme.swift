@@ -42,6 +42,8 @@ enum WishColors {
     static let cardShadowIdle = wishHexColor(0x000000, alpha: Double(0x7A) / 255)    // 0x7A000000
     static let rowShadow = wishHexColor(0x000000, alpha: Double(0x61) / 255)         // 0x61000000
     static let detailLoadingDim = wishHexColor(0x141514, alpha: Double(0x66) / 255)  // 0x66141514
+    static let paymentShadow = wishHexColor(0xADCF37, alpha: Double(0x29) / 255)     // 0x29ADCF37
+    static let shortfallText = wishHexColor(0xFFD0D8)                               // #FFD0D8
 
     /// 心愿卡 / 详情卡紫渐变（145deg / linearGradient）
     static let cardGradient = LinearGradient(

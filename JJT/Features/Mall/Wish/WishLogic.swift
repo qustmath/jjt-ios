@@ -42,6 +42,66 @@ struct WishConfirmState {
     }
 }
 
+/// 心愿回应支付确认层状态（纯逻辑，对齐安卓 WishPaymentState）。
+/// 所需兔币以服务端 `WishInfo.requiredRabbitCoin` 为准，余额来自 `WalletAPI.getWallet("rabbit_coin")`。
+struct WishPaymentState {
+    var wishId: Int64?
+    var productName: String?
+    var picUrl: String?
+    var requiredCoins: Int64 = 0
+    var balanceCoins: Int64?
+    var loading = false
+    var submitting = false
+    var error: String?
+
+    var visible: Bool { wishId != nil }
+
+    /// 当前余额不足时的差额（余额足够或未加载时为 0）
+    var shortfall: Int64 {
+        guard let balanceCoins else { return 0 }
+        return max(requiredCoins - balanceCoins, 0)
+    }
+
+    var insufficient: Bool {
+        guard let balanceCoins else { return false }
+        return balanceCoins < requiredCoins
+    }
+
+    /// 仅在详情+余额均加载成功时展示金额行，余额获取失败不展示错误金额
+    var showAmounts: Bool {
+        !loading && error == nil && balanceCoins != nil
+    }
+
+    var requiredText: String {
+        "\(WishLogic.formatCoinNumber(requiredCoins)) 兔币"
+    }
+
+    var balanceText: String {
+        "\(WishLogic.formatCoinNumber(balanceCoins ?? 0)) 兔币"
+    }
+
+    var shortfallText: String? {
+        insufficient ? "还差 \(WishLogic.formatCoinNumber(shortfall)) 兔币" : nil
+    }
+
+    var confirmLabel: String {
+        if insufficient {
+            return "兔币不足，去充值"
+        }
+        return "确认支付 \(WishLogic.formatCoinNumber(requiredCoins)) 兔币"
+    }
+
+    /// 允许提交确认支付（防重复/防并发 guard）
+    var canConfirm: Bool {
+        visible && !loading && !submitting && error == nil && balanceCoins != nil && !insufficient
+    }
+
+    /// 允许去充值补差：已加载、余额已取到、无错误且确实不足
+    var canPrepareRecharge: Bool {
+        visible && !loading && !submitting && error == nil && balanceCoins != nil && insufficient && shortfall > 0
+    }
+}
+
 /// 发起 / 编辑表单的准订单状态（纯逻辑，便于审查）
 struct WishFormState {
     var spuId: Int64?
@@ -145,6 +205,20 @@ enum WishLogic {
     /// 准订单所需兔币：以服务端 requiredRabbitCoin 为准，缺失时才按 priceFen 兜底计算展示
     static func requiredCoins(for wish: WishInfo) -> Int {
         wish.requiredRabbitCoin ?? requiredRabbitCoin(priceFen: wish.priceFen)
+    }
+
+    /// 兔币整数千分位展示：0 → "0"，680 → "680"，1280 → "1,280"
+    static func formatCoinNumber(_ value: Int64) -> String {
+        let negative = value < 0
+        let digits = String(value.magnitude)
+        var result = ""
+        for (index, ch) in digits.enumerated() {
+            if index > 0, (digits.count - index) % 3 == 0 {
+                result.append(",")
+            }
+            result.append(ch)
+        }
+        return negative ? "-\(result)" : result
     }
 
     /// 发起人城市降级：ownerCity 空时仅展示「愿望发起人」
@@ -461,6 +535,21 @@ enum WishLogic {
         !isWishMine(wish, currentUserId: currentUserId) &&
             wish.status == WishConst.statusOpen &&
             wish.productAvailable != false
+    }
+
+    /// 最新详情不可回应时的提示原因（支付层打开/恢复时使用）
+    static func helpUnavailableReason(_ wish: WishInfo, currentUserId: Int64) -> String? {
+        if canHelpWish(wish, currentUserId: currentUserId) { return nil }
+        if wish.status == WishConst.statusCompleted { return "该心愿已完成" }
+        if wish.status == WishConst.statusCancelled { return "该心愿已取消" }
+        if isWishMine(wish, currentUserId: currentUserId) { return "不能回应自己的心愿" }
+        if wish.productAvailable == false { return "商品已失效，暂时无法回应此心愿" }
+        return nil
+    }
+
+    /// 完成接口成功但详情查询失败时的服务端确认兜底（不本地伪造完成）
+    static func confirmedCompletedWish(previous: WishInfo, response: WishCompleteResp) -> WishInfo {
+        previous.applyingServerConfirmedCompletion(response)
     }
 
     static func detailPrimaryAction(_ wish: WishInfo, currentUserId: Int64) -> WishPrimaryAction {
