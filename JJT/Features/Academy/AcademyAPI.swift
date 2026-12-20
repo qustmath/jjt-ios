@@ -265,4 +265,10 @@ enum AcademyAPI {
         }
         return try await APIClient.shared.get("app-api/social/academy/teacher/list", query: query)
     }
+
+    /// 教室页聚合：老师资料 + 课程分类（含视频/解锁/收藏态）+ 合作绳模 + 合作约场
+    /// 路径与 Android `AcademyApi.teacherDetail` 一致；业务错误（如 ACADEMY_DISABLED / ACADEMY_TEACHER_NOT_EXISTS）原样抛出由 VM 展示服务端文案
+    static func teacherDetail(teacherUserId: Int64) async throws -> AcademyTeacherDetail {
+        try await APIClient.shared.get("app-api/social/academy/teacher/\(teacherUserId)")
+    }
 }
