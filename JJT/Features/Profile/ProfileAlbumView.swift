@@ -84,8 +84,8 @@ final class ProfileAlbumViewModel: ObservableObject {
         } catch {
             if Task.isCancelled { return false }
             guard generation == loadGeneration else { return false }
-            loading = false
-            error = true
+            self.loading = false
+            self.error = true
             return false
         }
     }
