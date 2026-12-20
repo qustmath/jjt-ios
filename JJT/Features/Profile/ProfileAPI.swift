@@ -2,7 +2,7 @@ import Foundation
 
 // MARK: - 模型（对齐安卓 UserProfileApi.kt / FollowApi.kt）
 
-/// 用户主页公开资料
+/// 用户主页公开资料（字段对齐安卓 UserProfileApi.kt；新增字段全部可选，缺省宽容解码）
 struct UserProfileInfo: Decodable {
     let id: Int64
     let nickname: String?
@@ -16,11 +16,52 @@ struct UserProfileInfo: Decodable {
     let level: UserLevelInfo?
     let postCount: Int?
     let followCount: Int?
-    let fansCount: Int?
+    var fansCount: Int?
     let likeCount: Int?
     var isFollowing: Bool?
     let isMutual: Bool?
     let isSelf: Bool?
+    // 主页身份区（票 32 消费）
+    let ipLocationName: String?
+    let isRealname: Bool?
+    let mbtiTag: String?
+    let attrTag: String?
+    let careerLabel: String?
+    let incomeLabel: String?
+    // 完善资料（公开字段，票 32 消费 / 后续票复用）
+    let age: Int?
+    let zodiac: String?
+    let hometownName: String?
+    let height: Int?
+    let weight: Int?
+    let roles: [String]?
+    let roleLabels: [String]?
+    let interests: [String]?
+    let customInterests: [String]?
+    let interestLabels: [String]?
+    let purpose: String?
+    let purposeLabel: String?
+    let activities: [String]?
+    let customActivities: [String]?
+    let activityLabels: [String]?
+    // 隐私相册（票 34 消费；本票仅定义模型，不渲染 UI）
+    let albumCount: Int?
+    let albumImages: [ProfileAlbumImage]?
+}
+
+/// 主页功能开关（profile-features；读取失败按全 false 语义，由调用方兜底）
+struct ProfileFeatures: Decodable {
+    let activityEntryEnabled: Bool?
+    let albumEnabled: Bool?
+    let fengwujiEnabled: Bool?
+
+    static let disabled = ProfileFeatures(activityEntryEnabled: false, albumEnabled: false, fengwujiEnabled: false)
+}
+
+/// 隐私相册图片（票 34 接入；本票仅定义模型，不做 UI）
+struct ProfileAlbumImage: Decodable {
+    let id: Int64?
+    let url: String?
 }
 
 struct FollowUser: Decodable, Identifiable {
@@ -129,6 +170,11 @@ extension SocialAPI {
 extension UserAPI {
     static func getProfile(userId: Int64) async throws -> UserProfileInfo {
         try await APIClient.shared.get("app-api/member/user/profile", query: ["userId": String(userId)])
+    }
+
+    /// 主页功能开关（活动/相册/风物集入口显隐；读取失败由调用方按全 false 处理）
+    static func getProfileFeatures() async throws -> ProfileFeatures {
+        try await APIClient.shared.get("app-api/member/user/profile-features")
     }
 }
 

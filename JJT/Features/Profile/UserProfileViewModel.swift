@@ -1,176 +1,184 @@
 import Foundation
 
-/// 礼物全览弹层条目（收到的/送出的，按 礼物+对方 聚合，对齐安卓 GiftSheetItem）
-struct ProfileGiftItem: Identifiable {
-    let giftId: Int64
-    let name: String
-    let icon: String?
-    let animationUrl: String?
-    let count: Int
-    /// 收到的：送礼人；送出的：接收人
-    let counterparty: String?
-    let iconScale: Int?
-
-    var id: String { "\(giftId)_\(counterparty ?? "")" }
-}
-
 @MainActor
 final class UserProfileViewModel: ObservableObject {
 
     @Published var profile: UserProfileInfo?
     @Published var posts: [PostInfo] = []
+    /// 仅主资料首屏转圈（动态/礼物/功能开关后台填充，不阻塞首屏）
     @Published var isLoading = false
+    @Published var postsLoading = true
+    @Published var postsError = false
     @Published var isLoadingMore = false
+    @Published var loadMoreError = false
+    /// 关注/取关请求中（防连点重入）
+    @Published var followSaving = false
     @Published var hasMore = true
+    @Published var page = 1
     @Published var error: String?
-    // 本人：成就殿堂点亮进度
-    @Published var hallLit = 0
-    @Published var hallTotal = 0
-    // 本人：收到的/送出的礼物聚合（入口卡 + 全览弹层）
-    @Published var recvGifts: [ProfileGiftItem] = []
-    @Published var sentGifts: [ProfileGiftItem] = []
-    // 勋章墙（本人/他人均加载；user-wall 对本人同样可用，仅返回已获得）
-    @Published var badges: [BadgeItem] = []
-    // 头像框选项与保存态（本人点头像更换，对齐安卓 frameOptions/frameSaving）
+    /// 宠爱礼物箱（gift-wall/user 前 4；失败静默）
+    @Published var wallGifts: [GiftWallItem] = []
+    /// 主页功能开关（profile-features；读取失败为 disabled 全 false）
+    @Published var features: ProfileFeatures?
+    /// 头像框选项与保存态（本人点头像更换，对齐安卓 frameOptions/frameSaving）
     @Published var frameOptions: AvatarFrameOptions?
     @Published var frameSaving = false
 
-    private var page = 1
     private var userId: Int64 = 0
+    /// 请求代次：重复 load / 切换用户后，旧请求的回写一律丢弃
+    private var loadGeneration = 0
 
     var isSelf: Bool {
-        profile?.isSelf == true || profile?.id == TokenManager.shared.userId
+        if profile?.isSelf == true { return true }
+        guard let currentUserId = TokenManager.shared.userId else { return false }
+        return profile?.id == currentUserId
     }
 
-    /// 并行加载资料 + 帖子首页 + 勋章墙（对齐安卓 UserProfileViewModel.load）
+    /// 首屏只等主资料；features / 礼物墙 / 动态首页并行后台填充
     func load(userId: Int64) {
         self.userId = userId
-        page = 1
-        hasMore = true
+        loadGeneration += 1
+        let generation = loadGeneration
+
+        profile = nil
+        posts = []
         isLoading = true
+        postsLoading = true
+        postsError = false
+        isLoadingMore = false
+        loadMoreError = false
+        followSaving = false
+        hasMore = true
+        page = 1
+        error = nil
+        wallGifts = []
+        features = nil
+        frameOptions = nil
+        frameSaving = false
+
+        // 主资料：唯一驱动整屏 isLoading 的请求
         Task {
+            defer {
+                if generation == self.loadGeneration { self.isLoading = false }
+            }
             do {
                 let p = try await UserAPI.getProfile(userId: userId)
-                profile = p
-                if p.isSelf == true { loadSelfExtras() }
+                guard generation == self.loadGeneration else { return }
+                self.profile = p
             } catch {
+                guard generation == self.loadGeneration else { return }
                 self.error = error.localizedDescription
             }
         }
+
+        // 功能开关：读取失败静默按全 false（不抛错、不阻塞主页）
         Task {
-            defer { isLoading = false }
+            let fetched = try? await UserAPI.getProfileFeatures()
+            guard generation == self.loadGeneration else { return }
+            self.features = fetched ?? ProfileFeatures.disabled
+        }
+
+        // 礼物墙：失败静默（资料 Tab 不显示礼物箱）
+        Task {
+            let fetched = try? await GiftAPI.userGiftWall(userId: userId)
+            guard generation == self.loadGeneration else { return }
+            if let fetched {
+                self.wallGifts = fetched
+            }
+        }
+
+        // 动态第 1 页：失败用独立错误态表达，不伪装成「暂无动态」
+        Task {
             do {
-                let result = try await SocialAPI.userPostList(userId: userId, pageNo: 1)
+                let result = try await SocialAPI.userPostList(userId: userId, pageNo: 1, pageSize: 20)
+                guard generation == self.loadGeneration else { return }
                 let list = result.list ?? []
-                posts = list
-                hasMore = list.count >= 20
+                self.posts = list
+                self.page = 1
+                self.hasMore = list.count >= 20
+                self.postsLoading = false
+                self.postsError = false
             } catch {
-                self.error = error.localizedDescription
+                guard generation == self.loadGeneration else { return }
+                self.postsLoading = false
+                self.postsError = true
             }
         }
-        Task {
-            // 勋章墙失败静默
-            badges = (try? await BadgeAPI.userBadgeWall(userId: userId)) ?? []
-        }
     }
 
-    /// 本人：入口卡数据（收到/送出礼物聚合 + 成就殿堂点亮数；失败静默，对齐安卓 loadSelfExtras）
-    private func loadSelfExtras() {
-        Task {
-            if let hall = try? await BadgeAPI.achievementHall() {
-                hallLit = hall.litStages ?? 0
-                hallTotal = hall.totalStages ?? 0
-            }
-        }
-        Task {
-            // 按 礼物+对方 聚合，数量求和（对齐安卓 groupBy giftId to counterpartyName）
-            func aggregate(_ orders: [GiftOrderVO]) -> [ProfileGiftItem] {
-                let groups = Dictionary(grouping: orders) { o in
-                    "\(o.giftId)_\(o.counterpartyName ?? "")"
-                }
-                return groups.values.map { orders in
-                    let first = orders.first
-                    return ProfileGiftItem(
-                        giftId: first?.giftId ?? 0,
-                        name: first?.giftName ?? "礼物",
-                        icon: first?.giftIcon,
-                        animationUrl: first?.animationUrl,
-                        count: orders.reduce(0) { $0 + ($1.quantity ?? 1) },
-                        counterparty: first?.counterpartyName.flatMap { $0.isEmpty ? nil : $0 },
-                        iconScale: first?.iconScale
-                    )
-                }
-                .sorted { $0.count > $1.count }
-            }
-            let recv = (try? await GiftAPI.receivedList()) ?? []
-            let sent = (try? await GiftAPI.sentList()) ?? []
-            recvGifts = aggregate(recv)
-            sentGifts = aggregate(sent)
-        }
-    }
-
-    /// 加载头像框选项（默认框 + 持有 + 段位专属含解锁态；失败静默）
-    func loadFrameOptions() {
-        Task {
-            frameOptions = try? await AvatarFrameAPI.options()
-        }
-    }
-
-    /// 更换头像框（url 空串 = 摘下），成功后刷新资料与选项（对齐安卓 selectFrame）
-    func selectFrame(url: String) {
-        frameSaving = true
-        Task {
-            defer { frameSaving = false }
-            _ = try? await UserAPI.updateUserInfo(UpdateUserReq(avatarFrame: url))
-            jjtShowToast(url.isEmpty ? "已摘下头像框" : "已更换头像框")
-            profile = try? await UserAPI.getProfile(userId: userId)
-            frameOptions = try? await AvatarFrameAPI.options()
-        }
-    }
-
-    func loadMore() {
-        guard !isLoadingMore, hasMore, !isLoading else { return }
-        isLoadingMore = true
+    /// 加载更多（失败后禁止自动重试，等底部按钮手动触发）
+    func loadMore(userId: Int64) {
+        guard !isLoadingMore, hasMore else { return }
+        let generation = loadGeneration
         let nextPage = page + 1
+        isLoadingMore = true
+        loadMoreError = false
         Task {
-            defer { isLoadingMore = false }
+            defer {
+                if generation == self.loadGeneration { self.isLoadingMore = false }
+            }
             do {
-                let result = try await SocialAPI.userPostList(userId: userId, pageNo: nextPage)
+                let result = try await SocialAPI.userPostList(userId: userId, pageNo: nextPage, pageSize: 20)
+                guard generation == self.loadGeneration else { return }
                 let list = result.list ?? []
-                posts += list
-                page = nextPage
-                hasMore = list.count >= 20
+                self.posts += list
+                self.page = nextPage
+                self.hasMore = list.count >= 20
             } catch {
-                self.error = error.localizedDescription
+                guard generation == self.loadGeneration else { return }
+                self.loadMoreError = true
             }
         }
     }
 
-    /// 关注/取关（对齐安卓：本地同步粉丝数）
+    /// 关注/取关：目标状态在请求前固定，成功后同步 isFollowing 与 fansCount
     func toggleFollow() {
-        guard let p = profile else { return }
-        let wasFollowing = p.isFollowing == true
+        guard !followSaving, let current = profile else { return }
+        let targetId = current.id
+        let generation = loadGeneration
+        let targetFollowing = current.isFollowing != true
+        followSaving = true
         Task {
+            defer {
+                if generation == self.loadGeneration { self.followSaving = false }
+            }
             do {
-                if wasFollowing {
-                    _ = try await FollowAPI.unfollow(userId: p.id)
+                if targetFollowing {
+                    _ = try await FollowAPI.follow(userId: targetId)
                 } else {
-                    _ = try await FollowAPI.follow(userId: p.id)
+                    _ = try await FollowAPI.unfollow(userId: targetId)
                 }
-                profile?.isFollowing = !wasFollowing
+                guard generation == self.loadGeneration else { return }
+                if var p = self.profile, p.id == targetId {
+                    p.isFollowing = targetFollowing
+                    p.fansCount = (p.fansCount ?? 0) + (targetFollowing ? 1 : -1)
+                    self.profile = p
+                }
             } catch {
+                guard generation == self.loadGeneration else { return }
                 self.error = error.localizedDescription
             }
         }
     }
 
-    /// 删除自己的帖子，成功后从列表移除
-    func deletePost(_ postId: Int64) {
+    /// 删除自己的帖子（后端连带删除云端媒体），成功从列表移除并重拉资料刷新统计
+    func deletePost(_ postId: Int64, onComplete: (() -> Void)? = nil) {
+        let generation = loadGeneration
+        let uid = profile?.id
         Task {
+            defer { onComplete?() }
             do {
                 _ = try await SocialAPI.deletePost(id: postId)
-                posts.removeAll { $0.id == postId }
+                guard generation == self.loadGeneration else { return }
+                self.posts.removeAll { $0.id == postId }
+                if let uid {
+                    let result = try? await UserAPI.getProfile(userId: uid)
+                    if let updated = result, generation == self.loadGeneration {
+                        self.profile = updated
+                    }
+                }
             } catch {
+                guard generation == self.loadGeneration else { return }
                 self.error = error.localizedDescription
             }
         }
@@ -178,11 +186,54 @@ final class UserProfileViewModel: ObservableObject {
 
     /// 本人资料更新（头像/封面/昵称/签名），成功后刷新
     func updateSelf(_ req: UpdateUserReq) {
+        let uid = userId
+        let generation = loadGeneration
         Task {
             do {
                 _ = try await UserAPI.updateUserInfo(req)
-                profile = try await UserAPI.getProfile(userId: userId)
+                let p = try await UserAPI.getProfile(userId: uid)
+                guard generation == self.loadGeneration else { return }
+                self.profile = p
             } catch {
+                guard generation == self.loadGeneration else { return }
+                self.error = error.localizedDescription
+            }
+        }
+    }
+
+    /// 加载头像框选项（默认框 + 段位专属框含解锁态；失败静默）
+    func loadFrameOptions() {
+        let generation = loadGeneration
+        Task {
+            let fetched = try? await AvatarFrameAPI.options()
+            guard generation == self.loadGeneration else { return }
+            if let fetched {
+                self.frameOptions = fetched
+            }
+        }
+    }
+
+    /// 更换头像框（url 空串 = 摘下），成功后刷新资料与选项
+    func selectFrame(url: String) {
+        let uid = userId
+        let generation = loadGeneration
+        frameSaving = true
+        Task {
+            defer {
+                if generation == self.loadGeneration { self.frameSaving = false }
+            }
+            do {
+                _ = try await UserAPI.updateUserInfo(UpdateUserReq(avatarFrame: url))
+                jjtShowToast(url.isEmpty ? "已摘下头像框" : "已更换头像框")
+                let p = try await UserAPI.getProfile(userId: uid)
+                guard generation == self.loadGeneration else { return }
+                self.profile = p
+                let fetchedOptions = try? await AvatarFrameAPI.options()
+                if let options = fetchedOptions, generation == self.loadGeneration {
+                    self.frameOptions = options
+                }
+            } catch {
+                guard generation == self.loadGeneration else { return }
                 self.error = error.localizedDescription
             }
         }
