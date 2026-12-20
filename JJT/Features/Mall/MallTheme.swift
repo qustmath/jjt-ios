@@ -54,3 +54,14 @@ let CatalogDivider = mallHexColor(0xF0EAE2, alpha: Double(0x1F) / 255)     // 0x
 let CatalogFilterDivider = mallHexColor(0xF0EAE2, alpha: Double(0x17) / 255) // 0x17F0EAE2
 let CatalogActionDivider = mallHexColor(0xF0EAE2, alpha: Double(0x12) / 255) // 0x12F0EAE2
 let CatalogSoldOutBg = mallHexColor(0x181617, alpha: Double(0xD6) / 255)   // 0xD6181617
+
+// 萝贝兑换页局部 token（票 24，对齐 Android `RadishExchangeScreen.kt` / `RadishExchangeCard.kt`）
+let RadishBalanceBorder = mallHexColor(0xE4404B, alpha: Double(0x59) / 255)      // 0x59E4404B
+let RadishFilterSelectedBg = mallHexColor(0x451820)                                // #451820
+let RadishFilterSelectedText = mallHexColor(0xFFB5BC)                              // #FFB5BC
+let RadishFilterIdleBorder = mallHexColor(0xF0EAE2, alpha: Double(0x21) / 255)     // 0x21F0EAE2
+let RadishPriceUnit = mallHexColor(0xD9A1A7)                                       // #D9A1A7
+let RadishCategoryBg = mallHexColor(0x181617, alpha: Double(0xDB) / 255)           // 0xDB181617
+let RadishCategoryBorder = mallHexColor(0xFFFFFF, alpha: Double(0x1A) / 255)       // 0x1AFFFFFF
+let RadishCategoryText = mallHexColor(0xF1C3C8)                                    // #F1C3C8
+let RadishImagePlaceholder = mallHexColor(0x4A4144)                                // #4A4144

@@ -19,6 +19,7 @@ struct MallHomeView: View {
     @State private var detailSpuId: Int64?
     @State private var bannerDeepLink: MainTabView.DeepLinkTarget?
     @State private var catalogChannel: MallCatalogChannel?
+    @State private var radishRoute: RadishRoute?
     @State private var toast: String?
 
     init(
@@ -126,6 +127,10 @@ struct MallHomeView: View {
         // 线上专属 / 门店专属列表页（票 23：未注入外部 closure 时走本地全屏页）
         .fullScreenCover(item: $catalogChannel) { channel in
             MallCatalogView(channel: channel)
+        }
+        // 萝贝兑换列表页（票 24：未注入外部 closure 时走本地全屏页，可带入搜索词）
+        .fullScreenCover(item: $radishRoute) { route in
+            RadishExchangeView(initialKeyword: route.keyword)
         }
     }
 
@@ -456,7 +461,11 @@ struct MallHomeView: View {
                 catalogChannel = .party
             }
         case .radish:
-            onRadishClick?()
+            if let onRadishClick {
+                onRadishClick()
+            } else {
+                radishRoute = RadishRoute(keyword: "")
+            }
         case .wish:
             if let onWishClick {
                 onWishClick()
@@ -479,7 +488,11 @@ struct MallHomeView: View {
         case .online, .party:
             detailSpuId = row.item.id
         case .radish:
-            onRadishSearchClick?(row.item.name ?? "")
+            if let onRadishSearchClick {
+                onRadishSearchClick(row.item.name ?? "")
+            } else {
+                radishRoute = RadishRoute(keyword: row.item.name ?? "")
+            }
         }
     }
 
@@ -562,6 +575,13 @@ struct MallHomeView: View {
             await MainActor.run { withAnimation { toast = nil } }
         }
     }
+}
+
+// MARK: - 萝贝兑换路由
+
+private struct RadishRoute: Identifiable {
+    let id = UUID()
+    let keyword: String
 }
 
 // MARK: - 快捷入口枚举
