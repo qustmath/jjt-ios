@@ -39,6 +39,7 @@ struct VoiceRoomView: View {
     @State private var pendingMicApplies = 0
     @State private var chatNav: NightLobbyView.LobbyNavTarget?
     @State private var giftNav: NightLobbyView.LobbyNavTarget?
+    @State private var profileNav: LobbyProfileNavTarget?
     // 密码房：密码输入后重触发进房；nil=首次尝试。joinAttempt 兜底——连输同一个错密码时
     // joinPassword 不变，.task(id:) 的 equals 比对不会重触发，靠计数（对齐安卓审查 2026-10-16）
     @State private var joinPassword: String?
@@ -309,6 +310,9 @@ struct VoiceRoomView: View {
         }
         .fullScreenCover(item: $giftNav) { nav in
             GiftCenterView(receiverId: nav.userId, receiverName: nav.nickname)
+        }
+        .fullScreenCover(item: $profileNav) { nav in
+            LobbyProfileDestinationView(nav: nav, onDismiss: { profileNav = nil })
         }
         // 密码房/门票房弹层：自定义浮层（不能用系统 alert——支付密码弹窗叠在 alert 上
         // 会把 alert 顶掉，误触发「已取消进房」→自动退房，门票付到一半被踢出）
@@ -891,7 +895,14 @@ struct VoiceRoomView: View {
             },
             onDrink: { selfCard = nil; giftNav = .init(userId: m.userId, nickname: m.nickname) },
             onReport: nil,
-            inviteLabel: canManage ? "抱上麦" : nil
+            inviteLabel: (canManage && m.userId != myUserId) ? "抱上麦" : nil,
+            onOpenProfile: {
+                selfCard = nil
+                profileNav = LobbyProfileNavTarget(
+                    userId: m.userId,
+                    isSelf: m.userId == myUserId
+                )
+            }
         )
     }
 }

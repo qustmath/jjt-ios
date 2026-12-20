@@ -698,10 +698,11 @@ extension LobbySpectateMember {
     }
 }
 
-/// 用户资料卡（2026-10-18 按附件改为完整资料卡，对齐安卓 LobbyUserCard）：
-/// 封面 + 头像框 + VIP 段位 + 昵称/签名 + 关注/获赞 + 区域/座位标签 + 成就勋章 + 关注/私信/赠礼。
-/// 数据来自 member/user/profile（公开资料）与 member/badge/user-wall（他人已获得勋章）；
-/// 两个接口都没有的字段（兴趣标签、认证状态）不编造——标签用区域/桌号/座位态替代。
+/// 用户资料卡（票 38 重写，对齐安卓当前 LobbyUserCard）：
+/// 封面 144 → 头像（自选头像框 > TierFrame(tier) > 基础圆框+金边）+ 纹章/VIP →
+/// 昵称 + 实名徽标 → 签名 → 关注/获赞 + 标签 chips → 金线 → 风物集紧凑入口 →
+/// 我参与的活动（访客）→ 进入主页/编辑资料 → 关注/私信/赠礼 → 抱上麦/邀请拼桌 → 举报。
+/// 资料/功能开关/活动/风物集均静默加载互不阻塞；失败不阻塞卡片、不弹错误。
 struct LobbyUserCard: View {
 
     let userId: Int64
@@ -722,208 +723,248 @@ struct LobbyUserCard: View {
     var onReport: (() -> Void)? = nil
     /// 非空时在三个主按钮下方显示次级文字入口（语音房「抱上麦」/门店「邀请拼桌」）
     var inviteLabel: String? = nil
+    /// 进入主页（本人=编辑资料）；nil=老调用点不显示入口
+    var onOpenProfile: (() -> Void)? = nil
 
     @State private var profile: UserProfileInfo?
-    @State private var badges: [BadgeItem] = []
+    @State private var profileLoaded = false
+    @State private var features: ProfileFeatures?
+    @State private var activities: ProfileActivities?
+    @State private var fengwuji: FengwujiResp?
+    @State private var followed = false
+    @State private var showFengwuji = false
+    @State private var showActivities = false
+    /// 当前状态归属的 userId：.task(id:) 因全屏覆盖返回重新触发时保留已加载状态与滚动位置，
+    /// 仅 userId 切换（或卡片销毁重建）时重置全部旧状态。
+    @State private var stateUserId: Int64?
+
+    // MARK: - 派生字段（对齐安卓 LobbyUserCard 当前口径）
 
     private var displayName: String {
-        let n = profile?.nickname ?? ""
-        return n.isEmpty ? nickname : n
+        if let n = profile?.nickname,
+           !n.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return n
+        }
+        return nickname
     }
     private var displayAvatar: String? { profile?.avatar ?? avatar }
+    private var customFrame: String? {
+        guard let frame = profile?.avatarFrame,
+              !frame.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return frame
+    }
+    private var frameScale: CGFloat { CGFloat(profile?.avatarFrameScale ?? 1) }
+    private var level: UserLevelInfo? { profile?.level }
+    private var tier: Int? { level?.tier }
+    private var isFollowed: Bool { isSelf || followed || profile?.isFollowing == true }
     private var signature: String? {
-        guard let m = profile?.mark, !m.isEmpty else { return nil }
-        return m
+        guard let mark = profile?.mark,
+              !mark.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return mark
     }
     private var longState: String? {
-        guard let s = stateText, s.count > 12 else { return nil }
-        return s
+        guard let stateText, stateText.count > 12 else { return nil }
+        return stateText
     }
-    private var isFollowed: Bool { isSelf || profile?.isFollowing == true }
-    private var showStats: Bool { profile?.followCount != nil || profile?.likeCount != nil }
     private var tags: [String] {
         var list: [String] = []
-        if let tableNo, !tableNo.isEmpty { list.append(tableNo) }
-        list.append(stateText ?? (seated ? "在座" : "围观中"))
-        if let area = profile?.areaName, !area.isEmpty { list.append(area) }
-        return Array(list.prefix(3))
+        if let tableNo, !tableNo.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            list.append(tableNo)
+        }
+        list.append(seated ? "在座" : "围观中")
+        if let area = profile?.areaName,
+           !area.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            list.append(area)
+        }
+        if let mbti = profile?.mbtiTag,
+           !mbti.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            list.append(mbti)
+        }
+        if let attr = profile?.attrTag,
+           !attr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            list.append(attr)
+        }
+        if let ip = profile?.ipLocationName,
+           !ip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            list.append("IP：\(ip)")
+        }
+        return Array(list.prefix(4))
+    }
+    private var showStats: Bool { profile?.followCount != nil || profile?.likeCount != nil }
+    /// 对齐安卓 fengwujiCompactEntryVisible：只消费 profile-features，关闭/未加载一律不渲染
+    private var showFengwujiEntry: Bool { features?.fengwujiEnabled == true && userId > 0 }
+    private var showsActivityEntry: Bool {
+        guard !isSelf, features?.activityEntryEnabled == true, let acts = activities else { return false }
+        return (acts.total ?? 0) > 0
     }
 
     var body: some View {
         ZStack {
+            // 遮罩黑 #040306 78%，点空白关闭
             Color(red: 0x04/255, green: 0x03/255, blue: 0x06/255).opacity(0.78)
                 .ignoresSafeArea()
                 .contentShape(Rectangle())
                 .onTapGesture { onDismiss() }
 
-            ScrollView(showsIndicators: false) {
-                VStack(spacing: 0) {
-                    coverSection
-                    VStack(alignment: .leading, spacing: 0) {
-                        Text(displayName)
-                            .font(.system(size: 20, weight: .bold, design: .serif))
-                            .foregroundStyle(LobbyColors.ivory)
-                            .lineLimit(1)
-                        if let signature {
-                            Text("\u{201C}\(signature)\u{201D}")
-                                .font(.system(size: 11).italic())
-                                .foregroundStyle(.white.opacity(0.5))
-                                .lineLimit(2)
-                                .padding(.top, 4)
-                        }
-                        if let longState {
-                            Text(longState)
-                                .font(.system(size: 9))
-                                .foregroundStyle(.white.opacity(0.35))
-                                .lineLimit(1)
-                                .padding(.top, 3)
-                        }
-
-                        HStack(spacing: 0) {
-                            if showStats {
-                                HStack(alignment: .bottom, spacing: 16) {
-                                    statText("关注", profile?.followCount ?? 0)
-                                    statText("获赞", profile?.likeCount ?? 0)
-                                }
-                                Spacer()
-                            }
-                            ForEach(Array(tags.enumerated()), id: \.offset) { i, tag in
-                                if i > 0 { Spacer().frame(width: 4) }
-                                Text(tag)
-                                    .font(.system(size: 8.5))
-                                    .foregroundStyle(LobbyColors.goldLight.opacity(0.85))
-                                    .padding(.horizontal, 7)
-                                    .padding(.vertical, 2)
-                                    .background(Capsule().fill(LobbyColors.gold.opacity(0.10)))
-                                    .overlay(Capsule().stroke(LobbyColors.gold.opacity(0.30), lineWidth: 1))
-                                    .lineLimit(1)
-                                    .fixedSize()
-                            }
-                        }
-                        .padding(.top, 10)
-
-                        Rectangle().fill(Noir.gold.opacity(0.25)).frame(height: 1).padding(.top, 14)
-
-                        if !badges.isEmpty {
-                            Text("成 就 勋 章")
-                                .font(.system(size: 10))
-                                .kerning(2.2)
-                                .foregroundStyle(.white.opacity(0.4))
-                                .padding(.top, 14)
-                            HStack(spacing: 6) {
-                                ForEach(0..<5, id: \.self) { idx in
-                                    if idx < badges.count {
-                                        badgeCell(badges[idx])
-                                            .frame(maxWidth: .infinity)
-                                    } else {
-                                        Color.clear.frame(maxWidth: .infinity, maxHeight: 0)
-                                    }
-                                }
-                            }
-                            .padding(.top, 10)
-                        }
-
-                        HStack(spacing: 8) {
-                            mainButton(
-                                label: isSelf ? "自己" : (isFollowed ? "已关注" : "关注"),
-                                icon: "person.badge.plus",
-                                style: isFollowed ? .outline : .primary,
-                                enabled: !isSelf && !isFollowed
-                            ) { onFollow() }
-                            mainButton(label: "私信", icon: "message.fill", style: .outline, enabled: true) { onChat() }
-                            mainButton(label: "赠礼", icon: "gift.fill", style: .gold, enabled: true) { onGift() }
-                        }
-                        .padding(.top, 14)
-
-                        if let inviteLabel {
-                            Text(inviteLabel)
-                                .font(.system(size: 10))
-                                .foregroundStyle(LobbyColors.goldLight.opacity(0.8))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 6)
-                                .background(Capsule().fill(.white.opacity(0.04)))
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 8)
-                                .contentShape(Capsule())
-                                .onTapGesture { onInviteShare() }
-                        }
-
-                        if !isSelf, let onReport {
-                            Text("举报该用户发言")
-                                .font(.system(size: 10))
-                                .foregroundStyle(.white.opacity(0.35))
-                                .padding(.horizontal, 12)
-                                .padding(.vertical, 5)
-                                .frame(maxWidth: .infinity)
-                                .padding(.top, 4)
-                                .contentShape(Rectangle())
-                                .onTapGesture { onReport() }
-                        }
-                    }
-                    .padding(.horizontal, 20)
-                    .padding(.top, 12)
-                    .padding(.bottom, 20)
-                }
-            }
-            .frame(maxWidth: 430)
-            .frame(maxHeight: 760)
-            .background(Color(red: 0x10/255, green: 0x0D/255, blue: 0x12/255))
-            .overlay(RoundedRectangle(cornerRadius: 26).stroke(LobbyColors.gold.opacity(0.35), lineWidth: 1))
-            .clipShape(RoundedRectangle(cornerRadius: 26))
-            .padding(.horizontal, 18)
-            .contentShape(Rectangle())
-            .onTapGesture { } // 吃掉卡片内点击，不落到遮罩上
+            cardScroll
         }
         .task(id: userId) {
-            guard userId > 0 else { return }
-            async let p = try? UserAPI.getProfile(userId: userId)
-            async let b = try? BadgeAPI.userBadgeWall(userId: userId)
-            profile = await p
-            badges = ((await b) ?? []).filter { $0.owned }
+            await loadCardData(userId: userId)
+        }
+        // 星系/活动覆盖卡片但不销毁卡片视图：返回保留滚动位置与已加载状态
+        .fullScreenCover(isPresented: $showFengwuji) {
+            FengwujiGalaxyView(userId: userId, onClose: { showFengwuji = false })
+        }
+        .fullScreenCover(isPresented: $showActivities) {
+            ActivityFootprintView(userId: userId, selfHint: false)
         }
     }
 
-    // MARK: 封面 + 头像 + VIP
+    // MARK: - 静默加载（互不阻塞；取消不误改状态）
+
+    @MainActor
+    private func loadCardData(userId uid: Int64) async {
+        guard !Task.isCancelled else { return }
+        // 仅 userId 切换（或卡片销毁重建后的首次）重置全部旧状态；全屏覆盖返回不重置
+        if stateUserId != uid {
+            stateUserId = uid
+            profile = nil
+            profileLoaded = false
+            features = nil
+            activities = nil
+            fengwuji = nil
+            followed = false
+            showFengwuji = false
+            showActivities = false
+        }
+        guard uid > 0 else {
+            profileLoaded = true // 无效 ID：保持稳定占位，不做加载态切换
+            return
+        }
+        let selfSnapshot = isSelf
+        async let profileLoad: Void = loadProfileCard(uid)
+        async let featuresLoad: Void = loadFeaturesCard()
+        async let activitiesLoad: Void = loadActivitiesCard(uid, selfSnapshot: selfSnapshot)
+        await featuresLoad
+        if !Task.isCancelled, features?.fengwujiEnabled == true {
+            await loadFengwujiCard(uid)
+        }
+        await profileLoad
+        await activitiesLoad
+    }
+
+    @MainActor
+    private func loadProfileCard(_ uid: Int64) async {
+        let result = try? await UserAPI.getProfile(userId: uid)
+        guard !Task.isCancelled else { return }
+        if let result { profile = result }
+        profileLoaded = true // 首次返回（含失败）后结束占位，避免基础框与 TierFrame 互相跳换
+    }
+
+    @MainActor
+    private func loadFeaturesCard() async {
+        let result = try? await UserAPI.getProfileFeatures()
+        guard !Task.isCancelled else { return }
+        if let result { features = result }
+    }
+
+    @MainActor
+    private func loadActivitiesCard(_ uid: Int64, selfSnapshot: Bool) async {
+        guard !selfSnapshot else { return }
+        let result = try? await UserAPI.getActivities(userId: uid)
+        guard !Task.isCancelled else { return }
+        if let result { activities = result }
+    }
+
+    @MainActor
+    private func loadFengwujiCard(_ uid: Int64) async {
+        let result = try? await UserAPI.getFengwuji(userId: uid)
+        guard !Task.isCancelled else { return }
+        if let result { fengwuji = result }
+    }
+
+    // MARK: - 卡片主体
+
+    private var cardScroll: some View {
+        // 对齐安卓 heightIn(max=760).verticalScroll：内容不足 760 时按内容高度包裹，超出才滚动
+        LobbyCardSizingLayout(maxWidth: 430, maxHeight: 760) {
+            ViewThatFits(in: .vertical) {
+                cardContent
+                ScrollView(showsIndicators: false) {
+                    cardContent
+                }
+            }
+        }
+        .background(Color(red: 0x10/255, green: 0x0D/255, blue: 0x12/255))
+        .clipShape(RoundedRectangle(cornerRadius: 26))
+        .overlay(RoundedRectangle(cornerRadius: 26).stroke(LobbyColors.gold.opacity(0.35), lineWidth: 1))
+        .contentShape(Rectangle())
+        .onTapGesture { } // 吃掉卡片内点击，不落到遮罩上
+        .padding(.horizontal, 18)
+    }
+
+    private var cardContent: some View {
+        VStack(spacing: 0) {
+            coverSection
+            bodySection
+        }
+        .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    // MARK: 封面 + 头像 + 纹章/VIP
 
     private var coverSection: some View {
         ZStack(alignment: .bottomLeading) {
             ZStack(alignment: .topTrailing) {
-                if let bg = profile?.profileBg, !bg.isEmpty, let url = webImageURL(bg) {
-                    WebImage(url: url) { coverFallback }
-                        .frame(height: 272)
-                } else {
-                    coverFallback.frame(height: 272)
-                }
-                LinearGradient(stops: [
-                    .init(color: Color(red: 0x08/255, green: 0x08/255, blue: 0x0B/255).opacity(0.30), location: 0),
-                    .init(color: Color(red: 0x08/255, green: 0x08/255, blue: 0x0B/255).opacity(0.10), location: 0.5),
-                    .init(color: Color(red: 0x10/255, green: 0x0D/255, blue: 0x12/255).opacity(0.90), location: 1),
-                ], startPoint: .top, endPoint: .bottom)
+                coverBackground
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 144)
+                    .clipped()
+                coverGradientOverlay
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 144)
                 Button {
                     onDismiss()
                 } label: {
                     Image(systemName: "xmark")
-                        .font(.system(size: 12, weight: .semibold))
+                        .font(.system(size: 14, weight: .semibold))
                         .foregroundStyle(.white.opacity(0.75))
                         .frame(width: 30, height: 30)
-                        .background(Color(red: 0x0A/255, green: 0x08/255, blue: 0x0B/255).opacity(0.55))
+                        .background(
+                            Circle().fill(
+                                Color(red: 0x0A/255, green: 0x08/255, blue: 0x0B/255)
+                                    .opacity(Double(0x8C) / 255.0)
+                            )
+                        )
                         .clipShape(Circle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityLabel("关闭")
                 .padding(12)
             }
-            .frame(height: 272)
+            .frame(height: 144)
 
-            // 头像压封面下缘；VIP 段位小标挂右下
-            HStack(alignment: .bottom) {
-                avatarView.padding(.bottom, -14)
-                Spacer()
-                if let level = profile?.level, let name = level.name, !name.isEmpty {
-                    LobbyVipChip(vipName: name, vipColor: level.color, levelInTier: level.levelInTier, fontSize: 10)
-                        .padding(.bottom, 62)
-                }
-            }
-            .padding(.horizontal, 20)
+            avatarView
+                .padding(.leading, 20)
+                .offset(y: 43)
+        }
+        .frame(height: 144)
+        .overlay(alignment: .bottomTrailing) {
+            emblemRow
+                .padding(.trailing, 20)
+                .offset(y: 12)
+        }
+    }
+
+    @ViewBuilder
+    private var coverBackground: some View {
+        if let bg = profile?.profileBg,
+           !bg.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+           let url = webImageURL(bg) {
+            WebImage(url: url) { coverFallback }
+        } else {
+            coverFallback
         }
     }
 
@@ -935,70 +976,380 @@ struct LobbyUserCard: View {
         ], startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
-    /// 头像框靠溢出圆外呈现；无框时才画金描边
-    private var avatarView: some View {
-        let frame = profile?.avatarFrame
-        let hasFrame = !(frame ?? "").isEmpty
-        let scale = (profile?.avatarFrameScale ?? 0) > 0 ? CGFloat(profile!.avatarFrameScale!) : 1.2
-        return AppAvatar(url: displayAvatar, size: 86, frameURL: frame, frameScale: scale)
-            .modifier(AvatarRing(hasFrame: hasFrame))
+    /// 竖向压暗渐变：0x4D08080B → 0x1A08080B（0.5）→ 0xE6100D12
+    private var coverGradientOverlay: some View {
+        LinearGradient(stops: [
+            .init(color: Color(red: 0x08/255, green: 0x08/255, blue: 0x0B/255).opacity(Double(0x4D) / 255.0), location: 0),
+            .init(color: Color(red: 0x08/255, green: 0x08/255, blue: 0x0B/255).opacity(Double(0x1A) / 255.0), location: 0.5),
+            .init(color: Color(red: 0x10/255, green: 0x0D/255, blue: 0x12/255).opacity(Double(0xE6) / 255.0), location: 1),
+        ], startPoint: .top, endPoint: .bottom)
     }
 
-    // MARK: 小件
-
-    private func statText(_ label: String, _ value: Int) -> some View {
-        HStack(alignment: .bottom, spacing: 4) {
-            Text("\(value)")
-                .font(.lobbyNumber(15, weight: .semibold))
-                .foregroundStyle(LobbyColors.goldLight)
-            Text(label)
-                .font(.system(size: 9))
-                .foregroundStyle(.white.opacity(0.4))
+    /// 头像框优先级：首次资料返回前无框占位；返回后 自选 frame > TierFrame(tier) > 基础圆框+金边
+    @ViewBuilder
+    private var avatarView: some View {
+        if !profileLoaded {
+            AppAvatar(url: displayAvatar, size: 86, frameURL: nil, frameScale: 1)
+        } else if let customFrame {
+            AppAvatar(url: displayAvatar, size: 86, frameURL: customFrame, frameScale: frameScale)
+        } else if let tier {
+            AppAvatar(url: displayAvatar, size: 86, frameURL: nil, frameScale: 1, tier: tier)
+        } else {
+            AppAvatar(url: displayAvatar, size: 86, frameURL: nil, frameScale: 1)
+                .overlay(Circle().stroke(LobbyColors.gold.opacity(0.7), lineWidth: 1))
         }
     }
 
-    private func badgeCell(_ badge: BadgeItem) -> some View {
-        VStack(spacing: 4) {
-            if let icon = badge.icon, let url = webImageURL(icon) {
-                WebImage(url: url) { Image(systemName: "seal.fill").foregroundStyle(Noir.gold) }
-                    .frame(width: 44, height: 44)
-            } else {
-                Image(systemName: "seal.fill")
-                    .font(.system(size: 30))
-                    .foregroundStyle(Noir.gold)
-                    .frame(width: 44, height: 44)
+    private var emblemRow: some View {
+        HStack(spacing: 0) {
+            if let tier {
+                TierEmblem(tier: tier, size: 44)
+                Spacer().frame(width: 6)
             }
-            Text(badge.name)
-                .font(.system(size: 8))
-                .foregroundStyle(.white.opacity(0.55))
+            if let level, let name = level.name,
+               !name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                LobbyVipChip(
+                    vipName: name,
+                    vipColor: level.color,
+                    levelInTier: level.levelInTier,
+                    fontSize: 10
+                )
+            }
+        }
+    }
+
+    // MARK: 正文
+
+    private var bodySection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            nameSection
+            statsAndTagsRow
+            Rectangle()
+                .fill(Noir.goldLine)
+                .frame(height: 1)
+                .padding(.top, 14)
+            linksSection
+            actionsSection
+            footerSection
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 52)
+        .padding(.bottom, 20)
+    }
+
+    @ViewBuilder
+    private var nameSection: some View {
+        HStack(alignment: .center, spacing: 5) {
+            Text(displayName)
+                .font(.system(size: 20, weight: .bold, design: .serif))
+                .foregroundStyle(LobbyColors.ivory)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            if profile?.isRealname == true {
+                LucideIcon(name: "ic_lucide_badge_check", size: 15, color: LobbyColors.goldLight)
+                    .accessibilityLabel("已实名")
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        if let signature {
+            Text("\u{201C}\(signature)\u{201D}")
+                .font(.system(size: 11).italic())
+                .foregroundStyle(.white.opacity(0.5))
+                .lineLimit(2)
+                .padding(.top, 4)
+        }
+        if let longState {
+            Text(longState)
+                .font(.system(size: 9))
+                .foregroundStyle(.white.opacity(0.35))
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.top, 3)
+        }
+    }
+
+    private var statsAndTagsRow: some View {
+        HStack(alignment: .center, spacing: 0) {
+            if showStats {
+                HStack(alignment: .bottom, spacing: 16) {
+                    LobbyProfileStat(label: "关注", value: profile?.followCount ?? 0)
+                    LobbyProfileStat(label: "获赞", value: profile?.likeCount ?? 0)
+                }
+                Spacer(minLength: 8)
+            }
+            HStack(spacing: 4) {
+                ForEach(Array(tags.enumerated()), id: \.offset) { _, tag in
+                    LobbyProfileTag(text: tag)
+                }
+            }
+        }
+        .padding(.top, 10)
+    }
+
+    @ViewBuilder
+    private var linksSection: some View {
+        if showFengwujiEntry {
+            FengwujiCompactEntryView(data: fengwuji) {
+                showFengwuji = true
+            }
+            .padding(.top, 12)
+        }
+        if showsActivityEntry, let acts = activities {
+            ActivityEntryCardView(activities: acts, fallbackCover: profile?.profileBg) {
+                showActivities = true
+            }
+            .padding(.top, 12)
+        }
+    }
+
+    @ViewBuilder
+    private var actionsSection: some View {
+        if let openProfile = onOpenProfile {
+            LobbyProfileMainButton(
+                label: isSelf ? "编辑资料" : "进入 TA 的主页",
+                icon: isSelf ? .lucide("ic_lucide_user_plus") : .system("message.fill"),
+                style: .outline
+            ) {
+                openProfile()
+            }
+            .padding(.top, 14)
+            Spacer().frame(height: 8)
+        }
+        if !isSelf {
+            HStack(spacing: 8) {
+                LobbyProfileMainButton(
+                    label: isFollowed ? "已关注" : "关注",
+                    icon: .lucide("ic_lucide_user_plus"),
+                    style: isFollowed ? .outline : .primary,
+                    enabled: !isFollowed
+                ) {
+                    followed = true
+                    onFollow()
+                }
+                LobbyProfileMainButton(
+                    label: "私信",
+                    icon: .system("message.fill"),
+                    style: .outline
+                ) {
+                    onChat()
+                }
+                LobbyProfileMainButton(
+                    label: "赠礼",
+                    icon: .system("gift.fill"),
+                    style: .gold
+                ) {
+                    onGift()
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var footerSection: some View {
+        if let inviteLabel,
+           !inviteLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            Text(inviteLabel)
+                .font(.system(size: 10))
+                .foregroundStyle(LobbyColors.goldLight.opacity(0.8))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .contentShape(Capsule())
+                .onTapGesture { onInviteShare() }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 8)
+        }
+        if !isSelf, let onReport {
+            Text("举报该用户发言")
+                .font(.system(size: 10))
+                .foregroundStyle(.white.opacity(0.35))
+                .padding(.horizontal, 12)
+                .padding(.vertical, 5)
+                .contentShape(Capsule())
+                .onTapGesture { onReport() }
+                .frame(maxWidth: .infinity)
+                .padding(.top, 4)
+        }
+    }
+}
+
+// MARK: - 资料卡「进入主页」路由（票 38：4 个大厅页面共用）
+
+/// 资料卡动作的页面跳转载体：本人→编辑资料，他人→Space 主页
+struct LobbyProfileNavTarget: Identifiable {
+    let userId: Int64
+    let isSelf: Bool
+    var id: String { "\(userId)-\(isSelf)" }
+}
+
+/// 大厅资料卡「进入主页」统一落地：本人打开编辑资料，他人打开 Space 主页
+struct LobbyProfileDestinationView: View {
+    let nav: LobbyProfileNavTarget
+    let onDismiss: () -> Void
+
+    var body: some View {
+        if nav.isSelf {
+            ProfileEditView(
+                onDone: { onDismiss() },
+                onBack: { onDismiss() }
+            )
+        } else {
+            UserProfileView(
+                userId: nav.userId,
+                onBack: { onDismiss() }
+            )
+        }
+    }
+}
+
+// MARK: - 资料卡零件（对齐安卓 ProfileStat / ProfileTag / ProfileMainButton）
+
+/// 资料卡宽高约束：限制最大宽 430 / 最大高 760，内容不足时按内容高度包裹，超出时由内部 ScrollView 滚动。
+private struct LobbyCardSizingLayout: Layout {
+    let maxWidth: CGFloat
+    let maxHeight: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let child = subviews.first else { return .zero }
+        let width = min(proposal.width ?? maxWidth, maxWidth)
+        let heightLimit = min(proposal.height ?? maxHeight, maxHeight)
+        let childSize = child.sizeThatFits(ProposedViewSize(width: width, height: heightLimit))
+        return CGSize(width: width, height: min(childSize.height, heightLimit))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let child = subviews.first else { return }
+        child.place(
+            at: bounds.origin,
+            proposal: ProposedViewSize(width: bounds.width, height: bounds.height)
+        )
+    }
+}
+
+private struct LobbyProfileStat: View {
+    let label: String
+    let value: Int
+
+    var body: some View {
+        HStack(alignment: .bottom, spacing: 2) {
+            Text(Self.formatNumber(value))
+                .font(.lobbyNumber(15, weight: .semibold))
+                .foregroundStyle(LobbyColors.goldLight)
+                .lineLimit(1)
+            Text(label)
+                .font(.system(size: 9))
+                .foregroundStyle(.white.opacity(0.4))
                 .lineLimit(1)
         }
     }
 
-    private enum BtnStyle { case primary, outline, gold }
+    /// 对齐安卓 String.format("%,d", value)：千分位逗号（如 1,234）
+    private static func formatNumber(_ value: Int) -> String {
+        let negative = value < 0
+        let raw = String(abs(value))
+        var chars: [Character] = []
+        for (index, ch) in raw.reversed().enumerated() {
+            if index > 0 && index % 3 == 0 { chars.append(",") }
+            chars.append(ch)
+        }
+        let body = String(chars.reversed())
+        return negative ? "-" + body : body
+    }
+}
 
-    private func mainButton(label: String, icon: String, style: BtnStyle, enabled: Bool, onClick: @escaping () -> Void) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 12))
-            Text(label).font(.system(size: 12, weight: .semibold))
+private struct LobbyProfileTag: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 9))
+            .foregroundStyle(.white.opacity(0.55))
+            .lineLimit(1)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 2)
+            .background(Capsule().fill(Color.white.opacity(0.05)))
+            .overlay(Capsule().stroke(LobbyColors.gold.opacity(0.18), lineWidth: 1))
+    }
+}
+
+private enum LobbyProfileButtonIcon {
+    case system(String)
+    case lucide(String)
+}
+
+private enum LobbyProfileBtnStyle {
+    case primary, outline, gold
+}
+
+private struct LobbyProfileMainButton: View {
+    let label: String
+    let icon: LobbyProfileButtonIcon
+    let style: LobbyProfileBtnStyle
+    var enabled: Bool = true
+    let onClick: () -> Void
+
+    private var foregroundColor: Color {
+        switch style {
+        case .primary: return .white
+        case .outline: return LobbyColors.ivory
+        case .gold: return Color(red: 0x2A/255, green: 0x1C/255, blue: 0x06/255)
         }
-        .foregroundStyle(style == .gold ? Color(red: 0x2A/255, green: 0x1C/255, blue: 0x06/255)
-                            : (style == .primary ? .white : LobbyColors.ivory))
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 11)
-        .background {
-            switch style {
-            case .primary:
-                Capsule().fill(LinearGradient(colors: [LobbyColors.crimson, LobbyColors.crimsonTail], startPoint: .leading, endPoint: .trailing))
-            case .gold:
-                Capsule().fill(LinearGradient(colors: [LobbyColors.goldPale, LobbyColors.gold], startPoint: .leading, endPoint: .trailing))
-            case .outline:
-                Capsule().stroke(LobbyColors.gold.opacity(0.45), lineWidth: 1)
+    }
+
+    var body: some View {
+        Button {
+            onClick()
+        } label: {
+            HStack(spacing: 4) {
+                iconView
+                    .frame(width: 14, height: 14)
+                Text(label)
+                    .font(.system(size: 11.5, weight: .medium))
+                    .lineLimit(1)
             }
+            .foregroundStyle(foregroundColor)
+            .frame(maxWidth: .infinity)
+            .frame(height: 40)
+            .background {
+                switch style {
+                case .primary:
+                    Capsule().fill(
+                        LinearGradient(
+                            colors: [LobbyColors.crimson, LobbyColors.crimsonTail],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                case .gold:
+                    Capsule().fill(
+                        LinearGradient(
+                            colors: [LobbyColors.goldPale, LobbyColors.gold],
+                            startPoint: .leading,
+                            endPoint: .trailing
+                        )
+                    )
+                case .outline:
+                    Capsule()
+                        .fill(Color.white.opacity(0.04))
+                        .overlay(Capsule().stroke(Color.white.opacity(0.14), lineWidth: 1))
+                }
+            }
+            .contentShape(Capsule())
         }
-        .opacity(enabled ? 1 : 0.4)
-        .contentShape(Capsule())
-        .onTapGesture { if enabled { onClick() } }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.45)
+    }
+
+    @ViewBuilder
+    private var iconView: some View {
+        switch icon {
+        case .system(let name):
+            Image(systemName: name)
+                .font(.system(size: 14))
+                .foregroundStyle(foregroundColor)
+        case .lucide(let name):
+            LucideIcon(name: name, size: 14, color: foregroundColor)
+        }
     }
 }
 

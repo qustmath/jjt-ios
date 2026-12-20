@@ -27,6 +27,7 @@ struct NightLobbyView: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var giftNav: LobbyNavTarget?
     @State private var chatNav: LobbyNavTarget?
+    @State private var profileNav: LobbyProfileNavTarget?
     @State private var storeNav: StoreNav?
 
     struct StoreNav: Identifiable {
@@ -91,6 +92,9 @@ struct NightLobbyView: View {
         }
         .fullScreenCover(item: $storeNav) { nav in
             StoreLobbyView(storeId: nav.storeId)
+        }
+        .fullScreenCover(item: $profileNav) { nav in
+            LobbyProfileDestinationView(nav: nav, onDismiss: { profileNav = nil })
         }
         .lobbyPageEnter()
     }
@@ -562,6 +566,13 @@ struct NightLobbyView: View {
             onReport: {
                 cardUser = nil
                 if u.canReport(myUserId: TokenManager.shared.userId ?? -1) { reportTarget = u }
+            },
+            onOpenProfile: {
+                cardUser = nil
+                profileNav = LobbyProfileNavTarget(
+                    userId: u.senderId,
+                    isSelf: u.senderId == (TokenManager.shared.userId ?? -1)
+                )
             }
         )
     }

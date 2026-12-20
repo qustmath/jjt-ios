@@ -22,6 +22,7 @@ struct LobbyHeatView: View {
     @State private var toastTask: Task<Void, Never>?
     @State private var giftNav: NightLobbyView.LobbyNavTarget?
     @State private var chatNav: NightLobbyView.LobbyNavTarget?
+    @State private var profileNav: LobbyProfileNavTarget?
 
     /// 榜单类型（后端 /heat/board?type=）
     enum HeatTab: String, CaseIterable {
@@ -140,7 +141,15 @@ struct LobbyHeatView: View {
                         cardUser = nil
                         giftNav = .init(userId: u.userId ?? -1, nickname: u.nickname)
                     },
-                    onReport: nil
+                    onReport: nil,
+                    onOpenProfile: {
+                        cardUser = nil
+                        let uid = u.userId ?? -1
+                        profileNav = LobbyProfileNavTarget(
+                            userId: uid,
+                            isSelf: uid == (TokenManager.shared.userId ?? -2)
+                        )
+                    }
                 )
             }
         }
@@ -155,6 +164,9 @@ struct LobbyHeatView: View {
         }
         .fullScreenCover(item: $chatNav) { nav in
             ChatView(peerId: String(nav.userId), isGroup: false, title: nav.nickname)
+        }
+        .fullScreenCover(item: $profileNav) { nav in
+            LobbyProfileDestinationView(nav: nav, onDismiss: { profileNav = nil })
         }
     }
 

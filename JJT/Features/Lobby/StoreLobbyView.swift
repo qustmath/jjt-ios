@@ -48,6 +48,7 @@ struct StoreLobbyView: View {
     // 资料卡动作跳转
     @State private var giftNav: NightLobbyView.LobbyNavTarget?
     @State private var chatNav: NightLobbyView.LobbyNavTarget?
+    @State private var profileNav: LobbyProfileNavTarget?
     // 全屏公屏（v75 chatFocus）：图内点「展开公屏」进入，返回键/「回到座位图」退出；换店重置
     @State private var chatFocus = false
     @State private var chatFocusInput = false
@@ -297,6 +298,9 @@ struct StoreLobbyView: View {
         }
         .fullScreenCover(item: $chatNav) { nav in
             ChatView(peerId: String(nav.userId), isGroup: false, title: nav.nickname)
+        }
+        .fullScreenCover(item: $profileNav) { nav in
+            LobbyProfileDestinationView(nav: nav, onDismiss: { profileNav = nil })
         }
     }
 
@@ -1302,6 +1306,14 @@ struct StoreLobbyView: View {
             // 举报以公屏消息为凭据：只有聊天消息来源的卡带消息对象
             onReport: u.message.map { msg in
                 { cardUser = nil; reportTarget = msg }
+            },
+            inviteLabel: amHost ? "邀请拼桌" : nil,
+            onOpenProfile: {
+                cardUser = nil
+                profileNav = LobbyProfileNavTarget(
+                    userId: u.userId,
+                    isSelf: u.userId == myUserId
+                )
             }
         )
     }
