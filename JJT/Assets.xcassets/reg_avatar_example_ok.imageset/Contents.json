@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "reg_avatar_example_ok.jpg",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

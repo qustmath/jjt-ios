@@ -27,7 +27,16 @@ struct JJTApp: App {
         WindowGroup {
             Group {
                 if appState.isLoggedIn {
-                    MainTabView()
+                    if appState.gateChecking {
+                        gateLoadingView
+                    } else if appState.showProfileSetup {
+                        ProfileSetupView(
+                            onDone: { appState.closeProfileSetup() },
+                            onExit: { appState.closeProfileSetup() }
+                        )
+                    } else {
+                        MainTabView()
+                    }
                 } else {
                     LoginView()
                 }
@@ -44,6 +53,16 @@ struct JJTApp: App {
                     appState.handleOpenURL(url)
                 }
             }
+        }
+    }
+
+    /// 登录成功门禁请求返回前的极简过渡（避免主界面闪现）
+    private var gateLoadingView: some View {
+        ZStack {
+            RegPalette.background.ignoresSafeArea()
+            ProgressView()
+                .progressViewStyle(.circular)
+                .tint(RegRed.accent)
         }
     }
 }
