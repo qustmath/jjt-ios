@@ -114,9 +114,9 @@ struct PageResult<T: Decodable>: Decodable {
 
 enum HomeAPI {
 
-    /// 轮播图（position=1 首页）
-    static func banners() async throws -> [BannerInfo] {
-        try await APIClient.shared.get("app-api/system/banner/list", query: ["position": "1"])
+    /// 轮播图（默认 position=1 首页；商城「主推活动」传 position=3）
+    static func banners(position: Int = 1) async throws -> [BannerInfo] {
+        try await APIClient.shared.get("app-api/system/banner/list", query: ["position": "\(position)"])
     }
 
     /// 广场最新帖子

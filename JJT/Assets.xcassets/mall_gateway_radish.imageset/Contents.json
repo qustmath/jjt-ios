@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "mall_gateway_radish.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

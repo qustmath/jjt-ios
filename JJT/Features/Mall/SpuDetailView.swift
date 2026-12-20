@@ -3,8 +3,7 @@ import SwiftUI
 import WebKit
 
 /// 商品详情 — 对齐安卓 SpuDetailScreen
-/// 结构：媒体轮播 → 价格标题 → 规格行（SKU 弹层）→ 富文本详情 → 底部操作栏
-/// v1 未含：评价区、领券、收藏（后续补）
+/// 结构：媒体轮播 → 价格标题 → 规格行（SKU 弹层）→ 富文本详情 → 底部操作栏（收藏/购物车/加入购物车/立即购买）
 struct SpuDetailView: View {
 
     let spuId: Int64
@@ -12,6 +11,7 @@ struct SpuDetailView: View {
     @StateObject private var vm = SpuDetailViewModel()
     @Environment(\.dismiss) private var dismiss
     @State private var showSkuSheet = false
+    @State private var showCart = false
     @State private var toast: String?
     @State private var checkoutItem: CheckoutView.Item?
 
@@ -55,9 +55,11 @@ struct SpuDetailView: View {
                     Button { vm.toggleFavorite() } label: {
                         ZStack {
                             Circle().fill(Color.black.opacity(0.45))
-                            Image(systemName: vm.isFavorite ? "heart.fill" : "heart")
-                                .font(.system(size: 15, weight: .semibold))
-                                .foregroundStyle(vm.isFavorite ? Noir.crimsonHot : .white)
+                            LucideIcon(
+                                name: vm.isFavorite ? "ic_lucide_heart_filled" : "ic_lucide_heart",
+                                size: 16,
+                                color: vm.isFavorite ? Noir.crimsonHot : .white
+                            )
                         }
                         .frame(width: 36, height: 36)
                     }
@@ -82,7 +84,13 @@ struct SpuDetailView: View {
                 }
             }
         }
-        .onAppear { vm.load(id: spuId) }
+        .onAppear {
+            vm.load(id: spuId)
+            vm.loadCartCount()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .jjtCartChanged)) { _ in
+            vm.loadCartCount()
+        }
         .sheet(isPresented: $showSkuSheet) {
             if let spu = vm.spu {
                 SkuSheet(spu: spu,
@@ -113,6 +121,11 @@ struct SpuDetailView: View {
                     radishCoinRate: spu.radishCoinDeductMaxRate ?? 0
                 )
             }
+        }
+        .fullScreenCover(isPresented: $showCart, onDismiss: {
+            vm.loadCartCount()
+        }) {
+            CartView()
         }
     }
 
@@ -264,11 +277,54 @@ struct SpuDetailView: View {
     // MARK: - 底部操作栏
 
     private func bottomBar(_ spu: SpuDetail) -> some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 0) {
+            // 收藏（复用右上心形同一状态）
+            Button { vm.toggleFavorite() } label: {
+                VStack(spacing: 4) {
+                    LucideIcon(
+                        name: vm.isFavorite ? "ic_lucide_heart_filled" : "ic_lucide_heart",
+                        size: 20,
+                        color: vm.isFavorite ? Noir.crimsonHot : Color.white.opacity(0.55)
+                    )
+                    Text("收藏")
+                        .font(.system(size: 9))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                }
+                .padding(.horizontal, 8)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(vm.isFavorite ? "取消收藏" : "收藏")
+
+            // 购物车（v258 商城首页无购物车入口，详情页保留可达入口 + 正圆数量角标）
+            Button { showCart = true } label: {
+                VStack(spacing: 4) {
+                    ZStack(alignment: .topTrailing) {
+                        LucideIcon(name: "ic_lucide_shopping_cart", size: 20, color: Color.white.opacity(0.55))
+                        if vm.cartCount > 0 {
+                            CountBadge(count: vm.cartCount, background: Noir.crimson)
+                                .offset(x: 10, y: -4)
+                        }
+                    }
+                    Text("购物车")
+                        .font(.system(size: 9))
+                        .foregroundStyle(Color.white.opacity(0.45))
+                }
+                .padding(.horizontal, 8)
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("购物车")
+
+            Spacer().frame(width: 8)
+
             Button { showSkuSheet = true } label: {
                 Text("加入购物车")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Noir.goldPale)
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
                     .background(
@@ -277,10 +333,12 @@ struct SpuDetailView: View {
                             .background(Capsule().fill(Color.clear))
                     )
             }
+            Spacer().frame(width: 10)
             Button { showSkuSheet = true } label: {
                 Text("立即购买")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
+                    .lineLimit(1)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
                     .background(Capsule().fill(LinearGradient(colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine], startPoint: .leading, endPoint: .trailing)))
@@ -653,6 +711,7 @@ final class SpuDetailViewModel: ObservableObject {
     @Published var spu: SpuDetail?
     @Published var isLoading = false
     @Published var isFavorite = false
+    @Published var cartCount = 0
 
     func load(id: Int64) {
         isLoading = true
@@ -676,6 +735,14 @@ final class SpuDetailViewModel: ObservableObject {
         }
     }
 
+    /// 购物车角标刷新（加购/进入购物车页返回/外部通知统一口径）
+    func loadCartCount() {
+        Task {
+            cartCount = (try? await MallAPI.cartCount()) ?? 0
+        }
+    }
+
+    /// 加购成功 → 广播购物车变更（本页监听 `.jjtCartChanged` 刷新角标）
     func refreshCartCount() {
         NotificationCenter.default.post(name: .jjtCartChanged, object: nil)
     }

@@ -1,43 +1,115 @@
 import SwiftUI
 
-/// 商城首页 — 对齐安卓 MallTab：搜索+购物车 → 优惠券横幅 → 排序栏 → 双列商品流
+/// 商城首页（v258 深色黑红定版）— 对齐安卓 MallTab：
+/// 顶栏（返回 +「商城」）→ 全局搜索（输入非空时分组结果替换常规内容）
+/// → 四个快捷入口 → 主推活动轮播（system_banner position=3）→ 为你推荐（v2 线上池）。
 struct MallHomeView: View {
+
+    // 对外挂点：票 23 接线线上专属/门店专属/查看全部，票 24 接线萝贝兑换（带入搜索词），票 25 接线心愿墙。
+    // 全部带默认值，保持现有三处 `MallHomeView()` 调用兼容；未接线时点击不崩溃/不跳死链。
+    var onOnlineClick: (() -> Void)? = nil
+    var onPartyClick: (() -> Void)? = nil
+    var onRadishClick: (() -> Void)? = nil
+    var onWishClick: (() -> Void)? = nil
+    var onViewAllClick: (() -> Void)? = nil
+    var onRadishSearchClick: ((String) -> Void)? = nil
 
     @StateObject private var vm = MallHomeViewModel()
     @Environment(\.dismiss) private var dismiss
     @State private var detailSpuId: Int64?
-    @State private var showCart = false
-    @State private var showCouponCenter = false
-    @State private var keyword = ""
+    @State private var bannerDeepLink: MainTabView.DeepLinkTarget?
+    @State private var toast: String?
+
+    init(
+        onOnlineClick: (() -> Void)? = nil,
+        onPartyClick: (() -> Void)? = nil,
+        onRadishClick: (() -> Void)? = nil,
+        onWishClick: (() -> Void)? = nil,
+        onViewAllClick: (() -> Void)? = nil,
+        onRadishSearchClick: ((String) -> Void)? = nil
+    ) {
+        self.onOnlineClick = onOnlineClick
+        self.onPartyClick = onPartyClick
+        self.onRadishClick = onRadishClick
+        self.onWishClick = onWishClick
+        self.onViewAllClick = onViewAllClick
+        self.onRadishSearchClick = onRadishSearchClick
+    }
 
     var body: some View {
         ZStack {
-            Noir.bg.ignoresSafeArea()
+            MallBg.ignoresSafeArea()
 
             VStack(spacing: 0) {
                 topBar
-                couponBanner
-                sortBar
-                Rectangle().fill(Noir.goldLine).frame(height: 1)
-                // 排序 tab 分页容器：左右滑切换（对齐安卓与广场 tab 一致的体验）
-                TabView(selection: $vm.sort) {
-                    ForEach(MallHomeViewModel.Sort.allCases, id: \.self) { s in
-                        gridSection.tag(s)
+                GeometryReader { geo in
+                    let contentWidth = max(geo.size.width - 24, 0)
+                    let cardWidth = max((contentWidth - 9) / 2, 0)
+                    ScrollView {
+                        LazyVStack(spacing: 0) {
+                            searchField
+                            if vm.isSearchActive {
+                                searchResultContent
+                            } else {
+                                gatewaySection(contentWidth: contentWidth)
+                                if !vm.banners.isEmpty {
+                                    campaignSection
+                                }
+                                recommendHeading
+                                if vm.recommendContentState == .loading {
+                                    recommendLoadingView
+                                } else if vm.recommendContentState == .error {
+                                    recommendErrorView
+                                } else if vm.recommendContentState == .empty {
+                                    recommendEmptyView
+                                } else {
+                                    ForEach(recommendRows) { row in
+                                        MallRecommendRow(
+                                            first: row.first,
+                                            second: row.second,
+                                            cardWidth: cardWidth,
+                                            isFirstRow: row.index == 0,
+                                            onTap: { id in detailSpuId = id }
+                                        )
+                                    }
+                                    if !vm.recommendEnd {
+                                        Color.clear
+                                            .frame(height: 1)
+                                            .onAppear { vm.loadRecommendMore() }
+                                    }
+                                    if vm.recommendLoadingMore || vm.recommendLoadMoreError != nil {
+                                        recommendFooterView
+                                    }
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.top, 11)
+                        .padding(.bottom, 24)
+                        .frame(maxWidth: .infinity)
                     }
+                    .scrollDismissesKeyboard(.interactively)
+                    .refreshable { await vm.refresh() }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
+            }
+
+            if let toast {
+                VStack {
+                    Spacer()
+                    Text(toast)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Noir.ivory)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(Noir.noir3.opacity(0.95))
+                        .clipShape(Capsule())
+                        .padding(.bottom, 100)
+                        .transition(.opacity)
+                }
             }
         }
         .jjtPageGestures()
-        .onAppear {
-            vm.load()
-            vm.refreshCartCount()
-        }
-        .onChange(of: vm.sort) { _, s in vm.load(sort: s) }
-        // 加购成功 → 刷新购物车角标
-        .onReceive(NotificationCenter.default.publisher(for: .jjtCartChanged)) { _ in
-            vm.refreshCartCount()
-        }
+        .onAppear { vm.loadInitialIfNeeded() }
         .fullScreenCover(isPresented: Binding(
             get: { detailSpuId != nil },
             set: { if !$0 { detailSpuId = nil } }
@@ -46,244 +118,838 @@ struct MallHomeView: View {
                 SpuDetailView(spuId: id)
             }
         }
+        // fullScreenCover 叠层：由本页承接 banner 深链目标页，返回后回到商城首页
+        .fullScreenCover(item: $bannerDeepLink) { target in
+            bannerDestination(target)
+        }
     }
 
-    // MARK: - 顶栏：返回 + 搜索 + 标题 + 购物车
+    // MARK: - 顶栏（高 78 含底边 1pt MallRed 细线；三列 44/自适应/44；无购物车）
 
     private var topBar: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 10) {
             Button { dismiss() } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Noir.goldLight)
-                    .frame(width: 36, height: 36)
-                    .background(Color.white.opacity(0.05))
-                    .clipShape(Circle())
-                    .overlay(Circle().stroke(Noir.hairlineGold, lineWidth: 1))
-            }
-
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.4))
-                TextField("搜索暗夜好物", text: $keyword)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Noir.ivory)
-                    .submitLabel(.search)
-                    .onSubmit { vm.load(keyword: keyword) }
-                if !keyword.isEmpty {
-                    Button {
-                        keyword = ""
-                        vm.load(keyword: nil)
-                    } label: {
-                        Image(systemName: "xmark.circle.fill")
-                            .font(.system(size: 13))
-                            .foregroundStyle(.white.opacity(0.3))
-                    }
+                ZStack {
+                    Circle().fill(MallRed)
+                    LucideIcon(name: "ic_lucide_chevron_left", size: 20, color: MallBg)
                 }
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 9)
-            .background(Color.white.opacity(0.05))
-            .clipShape(Capsule())
-            .overlay(Capsule().stroke(Noir.hairlineGold, lineWidth: 1))
+            .buttonStyle(.plain)
+            .accessibilityLabel("返回")
 
-            Button { showCart = true } label: {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "cart")
-                        .font(.system(size: 19))
-                        .foregroundStyle(.white.opacity(0.7))
-                        .frame(width: 38, height: 38)
-                    if vm.cartCount > 0 {
-                        Text("\(min(vm.cartCount, 99))")
-                            .font(.system(size: 9, weight: .bold))
-                            .foregroundStyle(.white)
-                            .frame(minWidth: 16, minHeight: 16)
-                            .background(Circle().fill(Noir.crimson))
-                            .offset(x: 4, y: -2)
-                    }
-                }
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.top, 16)
-        .padding(.bottom, 8)
-        .fullScreenCover(isPresented: $showCart) { CartView() }
-    }
+            Text("商城")
+                .font(.system(size: 19, weight: .semibold, design: .serif))
+                .tracking(2.5)
+                .foregroundStyle(MallInk)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .center)
 
-    // MARK: - 优惠券横幅
-
-    private var couponBanner: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "ticket")
-                .font(.system(size: 14))
-                .foregroundStyle(Noir.crimsonHot)
-            Text("领券中心 · 好礼券限量发放中")
-                .font(.system(size: 11))
-                .foregroundStyle(.white.opacity(0.7))
-            Spacer()
-            Text("领取")
-                .font(.system(size: 10))
-                .foregroundStyle(Noir.crimsonHot)
+            Color.clear.frame(width: 44, height: 44)
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 9)
-        .background(LinearGradient(colors: [Noir.crimson.opacity(0.18), Noir.gold.opacity(0.12)], startPoint: .leading, endPoint: .trailing))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .overlay(RoundedRectangle(cornerRadius: 12).stroke(Noir.crimson.opacity(0.3), lineWidth: 1))
-        .padding(.horizontal, 16)
-        .contentShape(Rectangle())
-        .onTapGesture { showCouponCenter = true }
-        .fullScreenCover(isPresented: $showCouponCenter) { CouponCenterView() }
-    }
-
-    // MARK: - 排序栏
-
-    private var sortBar: some View {
-        HStack(spacing: 24) {
-            ForEach(MallHomeViewModel.Sort.allCases, id: \.self) { s in
-                let selected = vm.sort == s
-                VStack(spacing: 3) {
-                    Text(s.label)
-                        .font(.system(size: 13, weight: selected ? .semibold : .regular))
-                        .foregroundStyle(selected ? Noir.crimsonHot : Color.white.opacity(0.4))
-                    Capsule()
-                        .fill(selected
-                              ? LinearGradient(colors: [Noir.crimson, Noir.crimsonHot], startPoint: .leading, endPoint: .trailing)
-                              : LinearGradient(colors: [.clear, .clear], startPoint: .leading, endPoint: .trailing))
-                        .frame(width: 20, height: 2.5)
-                }
-                .onTapGesture { vm.sort = s }
-            }
-            Spacer()
+        .frame(height: 78)
+        .frame(maxWidth: .infinity)
+        .background(MallBg)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(MallRed)
+                .frame(height: 1)
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 8)
     }
 
-    // MARK: - 商品双列流
+    // MARK: - 全局搜索框（始终在条件分支之外，避免输入首字符失焦）
 
-    private var gridSection: some View {
-        ScrollView {
-            if vm.isLoading {
-                ProgressView().tint(Noir.crimson)
+    private var searchField: some View {
+        HStack(spacing: 10) {
+            LucideIcon(name: "ic_lucide_search", size: 19, color: MallRed)
+
+            ZStack(alignment: .leading) {
+                // 占位文案保持稳定存在（用透明度切换），避免 TextField 结构身份变化导致失焦
+                Text("搜索商品、门店套餐券、萝贝好物")
+                    .font(.system(size: 11))
+                    .foregroundStyle(MallDim)
+                    .lineLimit(1)
+                    .opacity(vm.searchQuery.isEmpty ? 1 : 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+
+                TextField("", text: Binding(
+                    get: { vm.searchQuery },
+                    set: { vm.updateSearchQuery($0) }
+                ))
+                .font(.system(size: 11))
+                .foregroundStyle(MallInk)
+                .tint(MallRedBright)
+                .submitLabel(.search)
+                .onSubmit { vm.submitSearch() }
+                .frame(height: 41)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .accessibilityLabel("搜索商品、门店套餐券、萝贝好物")
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if !vm.searchQuery.isEmpty {
+                Button { vm.clearSearchQuery() } label: {
+                    ZStack {
+                        Circle().fill(MallSearchClearBg)
+                        LucideIcon(name: "ic_lucide_x", size: 16, color: MallMuted)
+                    }
+                    .frame(width: 32, height: 32)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("清空搜索")
+            }
+        }
+        .padding(.horizontal, 12)
+        .frame(height: 43)
+        .background(
+            RoundedRectangle(cornerRadius: 11)
+                .fill(MallPanel)
+                .shadow(color: Color.black.opacity(0.18), radius: 8, x: 0, y: 4)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 11)
+                .stroke(MallSearchBorder, lineWidth: 1)
+        )
+    }
+
+    // MARK: - 搜索状态结果区
+
+    private var searchResultContent: some View {
+        VStack(spacing: 0) {
+            Spacer().frame(height: 18)
+            switch vm.searchContentState {
+            case .idle:
+                EmptyView()
+            case .loading:
+                MallSpinner(size: 24)
                     .frame(maxWidth: .infinity)
-                    .padding(.vertical, 80)
-            } else if vm.items.isEmpty {
-                Text("暂无商品")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.35))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 80)
-            } else {
-                let colW = (JJTMetrics.screenWidth - 20 - 10) / 2
-                LazyVGrid(columns: [GridItem(.fixed(colW), spacing: 10), GridItem(.fixed(colW))], spacing: 10) {
-                    ForEach(vm.items) { item in
-                        SpuCard(item: item, width: colW) { detailSpuId = item.id }
+                    .padding(.vertical, 40)
+            case .error:
+                VStack(spacing: 10) {
+                    Text(vm.searchError ?? "")
+                        .font(.system(size: 11))
+                        .foregroundStyle(MallMuted)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                    Button { vm.retrySearch() } label: {
+                        Text("点击重试")
+                            .font(.system(size: 11))
+                            .foregroundStyle(MallRedBright)
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 40)
+            case .empty:
+                VStack(spacing: 15) {
+                    LucideIcon(name: "ic_lucide_search", size: 28, color: MallRedBright)
+                    Text("没有找到“\(vm.searchTrimmedKeyword)”")
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(MallInk)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(2)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 70)
+            case .content:
+                searchSectionsContent
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var searchSectionsContent: some View {
+        VStack(spacing: 22) {
+            ForEach(vm.searchSections) { section in
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(section.group.title)
+                        .font(.system(size: 14, weight: .bold))
+                        .foregroundStyle(MallInk)
+                        .lineLimit(1)
+                        .padding(.horizontal, 2)
+                        .padding(.bottom, 9)
+                    Rectangle()
+                        .fill(MallGroupLine)
+                        .frame(height: 1)
+                    ForEach(section.rows) { row in
+                        MallSearchResultRow(row: row) {
+                            handleSearchRowTap(row)
+                        }
                     }
                 }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 12)
-
-                if vm.isLoadingMore {
-                    ProgressView().tint(Noir.crimson).frame(maxWidth: .infinity).padding(16)
-                } else if !vm.isEnd {
-                    Color.clear.frame(height: 1).onAppear { vm.loadMore() }
-                }
-
-                Text("荆棘兔官方出品 · 暗夜好物持续上新")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.25))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 8)
             }
         }
-        .refreshable { vm.load() }
+    }
+
+    // MARK: - 四个快捷入口（每项宽 =（可用宽 − 24）/ 4，按实际宽度计算）
+
+    private func gatewaySection(contentWidth: CGFloat) -> some View {
+        let itemWidth = max((contentWidth - 24) / 4, 0)
+        let rowHeight = itemWidth * 755.0 / 575.0
+        return HStack(spacing: 8) {
+            ForEach(MallGatewayKind.allCases, id: \.self) { entry in
+                Button { handleGatewayTap(entry) } label: {
+                    Image(entry.imageName)
+                        .resizable()
+                        .aspectRatio(575.0 / 755.0, contentMode: .fit)
+                        .frame(width: itemWidth)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(entry.title)
+            }
+        }
+        .frame(height: rowHeight)
+        .padding(.top, 11)
+        .padding(.bottom, 3)
+    }
+
+    // MARK: - 主推活动轮播（无数据时整个 section 隐藏）
+
+    private var campaignSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("主推活动")
+                .font(.system(size: 16, weight: .semibold, design: .serif))
+                .foregroundStyle(MallInk)
+                .lineLimit(1)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 2)
+                .padding(.bottom, 7)
+            MallCampaignCarousel(banners: vm.banners) { banner in
+                handleBannerTap(banner)
+            }
+            .id(bannerCarouselIdentity)
+        }
+        .padding(.top, 13)
+    }
+
+    private var bannerCarouselIdentity: String {
+        vm.banners.map { "\($0.id ?? 0)|\($0.imageUrl ?? "")|\($0.title ?? "")|\($0.linkTarget ?? "")" }
+            .joined(separator: "#")
+    }
+
+    // MARK: - 为你推荐标题
+
+    private var recommendHeading: some View {
+        HStack(alignment: .center, spacing: 0) {
+            Text("为你推荐")
+                .font(.system(size: 16, weight: .semibold, design: .serif))
+                .foregroundStyle(MallInk)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button { onViewAllClick?() } label: {
+                HStack(spacing: 4) {
+                    Text("查看全部")
+                        .font(.system(size: 9))
+                        .foregroundStyle(MallMuted)
+                        .lineLimit(1)
+                    LucideIcon(name: "ic_lucide_arrow_right", size: 14, color: MallMuted)
+                }
+                .frame(minHeight: 28)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("查看全部")
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 2)
+        .padding(.bottom, 7)
+        .padding(.top, 13)
+    }
+
+    // MARK: - 推荐状态
+
+    private var recommendLoadingView: some View {
+        MallSpinner(size: 24)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 32)
+    }
+
+    private var recommendErrorView: some View {
+        VStack(spacing: 10) {
+            Text(vm.recommendError ?? "")
+                .font(.system(size: 11))
+                .foregroundStyle(MallMuted)
+                .multilineTextAlignment(.center)
+                .lineLimit(2)
+            Button { vm.retryRecommend() } label: {
+                Text("点击重试")
+                    .font(.system(size: 11))
+                    .foregroundStyle(MallRedBright)
+            }
+            .buttonStyle(.plain)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 28)
+    }
+
+    private var recommendEmptyView: some View {
+        Text("暂无推荐商品")
+            .font(.system(size: 11))
+            .foregroundStyle(MallDim)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 40)
+    }
+
+    @ViewBuilder
+    private var recommendFooterView: some View {
+        if vm.recommendLoadingMore {
+            MallSpinner(size: 20)
+                .frame(maxWidth: .infinity)
+                .padding(.top, 9)
+                .padding(.bottom, 4)
+        } else if let error = vm.recommendLoadMoreError {
+            VStack(spacing: 4) {
+                Text(error)
+                    .font(.system(size: 10))
+                    .foregroundStyle(MallMuted)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                Button { vm.retryRecommendMore() } label: {
+                    Text("点击重试")
+                        .font(.system(size: 11))
+                        .foregroundStyle(MallRedBright)
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.top, 9)
+        }
+    }
+
+    private var recommendRows: [MallRecommendRowModel] {
+        let items = vm.recommendItems
+        guard !items.isEmpty else { return [] }
+        var rows: [MallRecommendRowModel] = []
+        var index = 0
+        while index < items.count {
+            let second = index + 1 < items.count ? items[index + 1] : nil
+            rows.append(MallRecommendRowModel(index: index, first: items[index], second: second))
+            index += 2
+        }
+        return rows
+    }
+
+    // MARK: - 交互
+
+    private func handleGatewayTap(_ kind: MallGatewayKind) {
+        switch kind {
+        case .online:
+            onOnlineClick?()
+        case .party:
+            onPartyClick?()
+        case .radish:
+            onRadishClick?()
+        case .wish:
+            if let onWishClick {
+                onWishClick()
+            } else {
+                showToast("敬请期待")
+            }
+        }
+    }
+
+    private func handleSearchRowTap(_ row: MallSearchRow) {
+        switch row.group {
+        case .online, .party:
+            detailSpuId = row.item.id
+        case .radish:
+            onRadishSearchClick?(row.item.name ?? "")
+        }
+    }
+
+    private func handleBannerTap(_ banner: BannerInfo) {
+        guard let raw = banner.linkTarget?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              let data = raw.data(using: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: data),
+              let obj = json as? [String: Any],
+              let type = obj["t"] as? String,
+              !type.isEmpty else { return }
+        switch type {
+        case "wheel":
+            bannerDeepLink = .wheel
+        case "pageant":
+            bannerDeepLink = .pageant
+        case "activity":
+            if let aid = deepLinkInt64(obj["aid"]) {
+                bannerDeepLink = .activity(aid)
+            }
+        case "post":
+            if let pid = deepLinkInt64(obj["pid"]) {
+                bannerDeepLink = .post(pid)
+            }
+        case "friend":
+            if let uid = deepLinkInt64(obj["uid"]) {
+                bannerDeepLink = .friend(uid)
+            }
+        case "article":
+            if let aid = deepLinkInt64(obj["articleId"]) {
+                bannerDeepLink = .article(aid)
+            }
+        case "group":
+            if let gid = obj["gid"] as? String, !gid.isEmpty {
+                bannerDeepLink = .group(gid)
+            }
+        case "group_event":
+            if let eid = deepLinkInt64(obj["id"]), eid > 0 {
+                bannerDeepLink = .groupEvent(eid)
+            } else {
+                showToast("组局链接无效")
+            }
+        default:
+            showToast("敬请期待")
+        }
+    }
+
+    private func deepLinkInt64(_ value: Any?) -> Int64? {
+        if let n = value as? NSNumber { return n.int64Value }
+        if let s = value as? String { return Int64(s) }
+        return nil
+    }
+
+    @ViewBuilder
+    private func bannerDestination(_ target: MainTabView.DeepLinkTarget) -> some View {
+        switch target {
+        case .wheel:
+            WheelView()
+        case .activity(let aid):
+            ActivityView(activityId: aid)
+        case .post(let pid):
+            PostDetailView(postId: pid)
+        case .friend(let uid):
+            UserProfileView(userId: uid)
+        case .group(let gid):
+            ChatView(peerId: gid, isGroup: true, title: nil)
+        case .pageant:
+            PageantHomeView()
+        case .article(let aid):
+            ArticleView(articleId: aid)
+        case .groupEvent(let eid):
+            GroupEventDetailView(eventId: eid)
+        }
+    }
+
+    private func showToast(_ text: String) {
+        withAnimation { toast = text }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            await MainActor.run { withAnimation { toast = nil } }
+        }
     }
 }
 
-// MARK: - 商品卡片（对齐安卓 SpuCard）
+// MARK: - 快捷入口枚举
 
-struct SpuCard: View {
-    let item: SpuListItem
+private enum MallGatewayKind: String, CaseIterable, Hashable {
+    case online, party, radish, wish
+
+    var title: String {
+        switch self {
+        case .online: return "线上专属"
+        case .party: return "门店专属"
+        case .radish: return "萝贝兑换"
+        case .wish: return "心软的的神"
+        }
+    }
+
+    var imageName: String {
+        switch self {
+        case .online: return "mall_gateway_online"
+        case .party: return "mall_gateway_party"
+        case .radish: return "mall_gateway_radish"
+        case .wish: return "mall_gateway_wishes"
+        }
+    }
+}
+
+// MARK: - 搜索结果行
+
+private let mallEmptyIconColor = Color(
+    red: Double(0x4A) / 255.0,
+    green: Double(0x41) / 255.0,
+    blue: Double(0x44) / 255.0
+)
+
+private struct MallSearchResultRow: View {
+    let row: MallSearchRow
+    let onTap: () -> Void
+
+    var body: some View {
+        HStack(spacing: 11) {
+            ZStack {
+                MallCardBg
+                if let pic = row.item.picUrl, !pic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    WebImage(url: webImageURL(pic), contentMode: .fill) { MallCardBg }
+                } else {
+                    LucideIcon(name: "ic_lucide_shopping_bag", size: 24, color: mallEmptyIconColor)
+                }
+            }
+            .frame(width: 58, height: 58)
+            .clipShape(RoundedRectangle(cornerRadius: 9))
+
+            VStack(alignment: .leading, spacing: 5) {
+                Text(row.title)
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(MallInk)
+                    .lineLimit(1)
+                Text(row.subtitle)
+                    .font(.system(size: 9))
+                    .foregroundStyle(MallSearchResultDim)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            LucideIcon(name: "ic_lucide_arrow_up_right", size: 16, color: MallRedBright)
+        }
+        .padding(.horizontal, 2)
+        .padding(.vertical, 10)
+        .frame(minHeight: 80)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(MallRowLine)
+                .frame(height: 1)
+        }
+        .contentShape(Rectangle())
+        .onTapGesture(perform: onTap)
+    }
+}
+
+// MARK: - 推荐卡片 / 行
+
+private struct MallRecommendCard: View {
+    let item: SpuV2ListItem
     let width: CGFloat
     let onTap: () -> Void
 
     var body: some View {
         VStack(spacing: 0) {
-            // 封面
             ZStack {
-                if let pic = item.picUrl, !pic.isEmpty {
-                    AsyncImage(url: webImageURL(pic)) { phase in
-                        if let image = phase.image {
-                            image.resizable().scaledToFill()
-                        } else {
-                            Noir.noir3
-                        }
-                    }
-                    .frame(width: width, height: width)
-                    .clipped()
+                MallCardBg
+                if let pic = item.picUrl, !pic.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    WebImage(url: webImageURL(pic), contentMode: .fill) { MallCardBg }
                 } else {
-                    LinearGradient(colors: [Color(red: 0x2E/255, green: 0x0A/255, blue: 0x14/255), Color(red: 0x10/255, green: 0x06/255, blue: 0x0A/255)], startPoint: .topLeading, endPoint: .bottomTrailing)
-                        .frame(width: width, height: width)
-                        .overlay(Image(systemName: "bag").font(.system(size: 32)).foregroundStyle(.white.opacity(0.15)))
-                }
-                // 底部暗渐变
-                VStack {
-                    Spacer()
-                    LinearGradient(colors: [.clear, .black.opacity(0.4)], startPoint: .top, endPoint: .bottom)
-                        .frame(height: width * 0.4)
-                }
-                .allowsHitTesting(false)
-            }
-            .frame(width: width, height: width)
-
-            // 信息
-            VStack(alignment: .leading, spacing: 6) {
-                Text(item.name ?? "")
-                    .font(.system(size: 13))
-                    .lineSpacing(5)
-                    .foregroundStyle(Noir.ivory)
-                    .lineLimit(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-
-                HStack(alignment: .bottom, spacing: 6) {
-                    Text("¥\(fenToYuan(item.price))")
-                        .font(.system(size: 16, weight: .semibold))
-                        .foregroundStyle(LinearGradient(colors: [Color(red: 0xFF/255, green: 0x5F/255, blue: 0x7E/255), Noir.crimson, Color(red: 0x7A/255, green: 0x0A/255, blue: 0x1C/255)], startPoint: .leading, endPoint: .trailing))
-                    if (item.marketPrice ?? 0) > (item.price ?? 0) {
-                        Text("¥\(fenToYuan(item.marketPrice))")
-                            .font(.system(size: 10))
-                            .strikethrough()
-                            .foregroundStyle(.white.opacity(0.25))
-                    }
-                }
-
-                HStack {
-                    Text("已售\(item.salesCount ?? 0)")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.white.opacity(0.3))
-                    Spacer()
-                    ZStack {
-                        Circle()
-                            .fill(LinearGradient(colors: [Color(red: 0xD9/255, green: 0x04/255, blue: 0x29/255), Noir.crimsonDeep, Noir.wine], startPoint: .topLeading, endPoint: .bottomTrailing))
-                        Image(systemName: "cart")
-                            .font(.system(size: 10))
-                            .foregroundStyle(.white)
-                    }
-                    .frame(width: 24, height: 24)
+                    LucideIcon(name: "ic_lucide_shopping_bag", size: 32, color: mallEmptyIconColor)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
+            .frame(width: width, height: width / 1.08)
+            .clipped()
+
+            Text(item.name ?? "")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(MallInk)
+                .lineLimit(2)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, minHeight: 32, alignment: .topLeading)
+                .padding(.horizontal, 9)
+                .padding(.top, 8)
+
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("¥\(fenToYuan(item.price))")
+                    .font(.system(size: 15, weight: .bold))
+                    .foregroundStyle(MallPrice)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                Text("已售 \(item.salesCount ?? 0)")
+                    .font(.system(size: 7))
+                    .foregroundStyle(MallDim)
+                    .lineLimit(1)
+            }
+            .padding(.horizontal, 9)
+            .padding(.top, 4)
+            .padding(.bottom, 9)
         }
         .frame(width: width)
-        .background(Color(red: 0x14/255, green: 0x14/255, blue: 0x19/255))
-        .clipShape(RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).stroke(Color.white.opacity(0.05), lineWidth: 1))
+        .background(MallPanel)
+        .clipShape(RoundedRectangle(cornerRadius: 11))
+        .overlay(RoundedRectangle(cornerRadius: 11).stroke(MallCardBorder, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture(perform: onTap)
     }
+}
+
+private struct MallRecommendRowModel: Identifiable {
+    let index: Int
+    let first: SpuV2ListItem
+    let second: SpuV2ListItem?
+
+    var id: Int64 { first.id }
+}
+
+private struct MallRecommendRow: View {
+    let first: SpuV2ListItem
+    let second: SpuV2ListItem?
+    let cardWidth: CGFloat
+    let isFirstRow: Bool
+    let onTap: (Int64) -> Void
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 9) {
+            MallRecommendCard(item: first, width: cardWidth) { onTap(first.id) }
+            if let second {
+                MallRecommendCard(item: second, width: cardWidth) { onTap(second.id) }
+            } else {
+                Color.clear.frame(width: cardWidth, height: 0)
+            }
+        }
+        .padding(.top, isFirstRow ? 0 : 9)
+    }
+}
+
+// MARK: - 活动轮播（无限循环下标 + 自动 4.5s + 减少动态效果停播）
+
+private struct MallCampaignCarousel: View {
+    let banners: [BannerInfo]
+    let onTap: (BannerInfo) -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
+    @State private var selectedPage: Int
+
+    init(banners: [BannerInfo], onTap: @escaping (BannerInfo) -> Void) {
+        self.banners = banners
+        self.onTap = onTap
+        _selectedPage = State(initialValue: Self.initialBannerPage(banners.count))
+    }
+
+    private var bannerHeight: CGFloat {
+        JJTMetrics.screenWidth < 370 ? 140 : 148
+    }
+
+    private var pageCount: Int {
+        banners.count <= 1 ? 1 : banners.count * 3
+    }
+
+    private var currentIndex: Int {
+        Self.loopIndex(selectedPage, count: banners.count)
+    }
+
+    private var autoPlayKey: String {
+        "\(banners.count)|\(reduceMotion)|\(scenePhase == .active)"
+    }
+
+    var body: some View {
+        if banners.isEmpty {
+            EmptyView()
+        } else {
+            carouselContent
+        }
+    }
+
+    private var carouselContent: some View {
+        VStack(spacing: 0) {
+            GeometryReader { geo in
+                let width = max(geo.size.width, 1)
+                TabView(selection: $selectedPage) {
+                    ForEach(0..<pageCount, id: \.self) { page in
+                        bannerPage(page: page, width: width)
+                            .tag(page)
+                    }
+                }
+                .tabViewStyle(.page(indexDisplayMode: .never))
+                .frame(width: width, height: bannerHeight)
+                .background(MallBannerBg)
+                .clipShape(RoundedRectangle(cornerRadius: 13))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 13)
+                        .stroke(MallBannerBorder, lineWidth: 1)
+                )
+            }
+            .frame(height: bannerHeight)
+
+            HStack(spacing: 5) {
+                ForEach(banners.indices, id: \.self) { index in
+                    dotButton(index: index)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: 16)
+        }
+        .task(id: autoPlayKey) {
+            await runAutoPlay()
+        }
+        .task(id: selectedPage) {
+            await recenterIfNeeded()
+        }
+    }
+
+    @ViewBuilder
+    private func bannerPage(page: Int, width: CGFloat) -> some View {
+        let index = Self.loopIndex(page, count: banners.count)
+        if banners.indices.contains(index) {
+            let banner = banners[index]
+            WebImage(
+                url: webImageURL(banner.imageUrl),
+                contentMode: .fill,
+                fillAnchor: UnitPoint(x: 0.5, y: 0.37)
+            ) {
+                MallBannerBg
+            }
+            .frame(width: width, height: bannerHeight)
+            .contentShape(Rectangle())
+            .onTapGesture { onTap(banner) }
+            .accessibilityLabel(banner.title ?? "活动 \(index + 1)")
+        }
+    }
+
+    private func dotButton(index: Int) -> some View {
+        let active = index == currentIndex
+        return Button {
+            guard index != currentIndex else { return }
+            let target = bannerTargetPage(targetIndex: index)
+            withAnimation(.easeInOut(duration: 0.25)) {
+                selectedPage = target
+            }
+        } label: {
+            Capsule()
+                .fill(active ? MallRedBright : MallDotIdle)
+                .frame(width: active ? 17 : 5, height: 5)
+                .frame(width: active ? 17 : 5, height: 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("查看活动：\(banners[index].title ?? "\(index + 1)")")
+    }
+
+    @MainActor
+    private func runAutoPlay() async {
+        guard banners.count > 1, !reduceMotion, scenePhase == .active else { return }
+        while !Task.isCancelled {
+            do {
+                try await Task.sleep(nanoseconds: 4_500_000_000)
+            } catch {
+                break
+            }
+            guard !Task.isCancelled, !reduceMotion, scenePhase == .active else { break }
+            guard banners.count > 1 else { break }
+            let target = nextBannerPage(from: selectedPage)
+            withAnimation(.easeInOut(duration: 0.35)) {
+                selectedPage = target
+            }
+        }
+    }
+
+    @MainActor
+    private func recenterIfNeeded() async {
+        let count = banners.count
+        guard count > 1 else { return }
+        let page = selectedPage
+        guard page < count || page >= count * 2 else { return }
+        do {
+            try await Task.sleep(nanoseconds: 450_000_000)
+        } catch {
+            return
+        }
+        guard !Task.isCancelled, selectedPage == page else { return }
+        let display = Self.loopIndex(page, count: count)
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            selectedPage = count + display
+        }
+    }
+
+    private func nextBannerPage(from page: Int) -> Int {
+        guard banners.count > 1 else { return 0 }
+        let total = banners.count * 3
+        if page < 0 || page + 1 >= total {
+            return banners.count
+        }
+        return page + 1
+    }
+
+    private func bannerTargetPage(targetIndex: Int) -> Int {
+        let count = banners.count
+        guard count > 1 else { return 0 }
+        let clamped = min(max(targetIndex, 0), count - 1)
+        let currentIdx = Self.loopIndex(selectedPage, count: count)
+        let base = selectedPage - currentIdx
+        return min(max(base + clamped, 0), count * 3 - 1)
+    }
+
+    private static func loopIndex(_ page: Int, count: Int) -> Int {
+        guard count > 0 else { return 0 }
+        return ((page % count) + count) % count
+    }
+
+    private static func initialBannerPage(_ count: Int) -> Int {
+        count <= 1 ? 0 : count
+    }
+}
+
+private struct MallSpinner: View {
+    var size: CGFloat = 24
+
+    var body: some View {
+        ProgressView()
+            .progressViewStyle(.circular)
+            .tint(MallRed)
+            .scaleEffect(size / 20)
+            .frame(width: size, height: size)
+    }
+}
+
+// MARK: - 搜索派生模型与状态
+
+enum MallSearchContentState: Equatable {
+    case idle, loading, error, empty, content
+}
+
+enum MallSearchGroup: String, CaseIterable, Hashable {
+    case online, party, radish
+
+    var title: String {
+        switch self {
+        case .online: return "线上商品"
+        case .party: return "门店套餐券"
+        case .radish: return "萝贝商品"
+        }
+    }
+}
+
+struct MallSearchResult {
+    let online: [SpuV2ListItem]
+    let party: [SpuV2ListItem]
+    let radish: [SpuV2ListItem]
+
+    init(online: [SpuV2ListItem] = [], party: [SpuV2ListItem] = [], radish: [SpuV2ListItem] = []) {
+        self.online = online
+        self.party = party
+        self.radish = radish
+    }
+
+    init(resp: MallSearchResp) {
+        self.init(online: resp.online ?? [], party: resp.party ?? [], radish: resp.radish ?? [])
+    }
+
+    var totalCount: Int { online.count + party.count + radish.count }
+    var isEmpty: Bool { totalCount == 0 }
+}
+
+struct MallSearchRow: Identifiable {
+    let group: MallSearchGroup
+    let item: SpuV2ListItem
+    let title: String
+    let subtitle: String
+
+    var id: String { "\(group.rawValue)-\(item.id)" }
+}
+
+struct MallSearchGroupSection: Identifiable {
+    let group: MallSearchGroup
+    let rows: [MallSearchRow]
+
+    var id: String { group.rawValue }
+}
+
+enum MallRecommendContentState: Equatable {
+    case loading, error, empty, content
 }
 
 // MARK: - ViewModel
@@ -291,55 +957,375 @@ struct SpuCard: View {
 @MainActor
 final class MallHomeViewModel: ObservableObject {
 
-    enum Sort: CaseIterable {
-        case def, priceAsc, salesDesc
-        var label: String { switch self { case .def: "综合"; case .priceAsc: "价格"; case .salesDesc: "销量" } }
-        var field: String? { switch self { case .def: nil; case .priceAsc: "price"; case .salesDesc: "salesCount" } }
-        var asc: Bool? { switch self { case .def: nil; case .priceAsc: true; case .salesDesc: false } }
+    static let onlinePool = "online"
+    static let recommendPageSize = 20
+    private static let searchDebounceNs: UInt64 = 300_000_000
+
+    // 主推活动
+    @Published var banners: [BannerInfo] = []
+
+    // 为你推荐
+    @Published var recommendItems: [SpuV2ListItem] = []
+    @Published var recommendPageNo = 1
+    @Published var recommendTotal: Int64 = 0
+    @Published var recommendLoading = true
+    @Published var recommendLoadingMore = false
+    @Published var recommendError: String?
+    @Published var recommendLoadMoreError: String?
+    @Published var recommendEnd = false
+
+    // 全局搜索
+    @Published var searchQuery = ""
+    @Published var searchLoading = false
+    @Published var searchError: String?
+    @Published var searchResult: MallSearchResult?
+
+    private var hasLoaded = false
+    private var refreshInFlight = false
+
+    private var bannersTask: Task<Void, Never>?
+    private var recommendFirstTask: Task<Void, Never>?
+    private var recommendMoreTask: Task<Void, Never>?
+    private var recommendGeneration = 0
+
+    private var searchSeq = 0
+    private var searchDebounceTask: Task<Void, Never>?
+    private var searchTask: Task<Void, Never>?
+
+    // MARK: - 派生状态
+
+    var isSearchActive: Bool {
+        !searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    @Published var items: [SpuListItem] = []
-    @Published var isLoading = false
-    @Published var isLoadingMore = false
-    @Published var isEnd = false
-    @Published var sort: Sort = .def
-    @Published var keyword: String?
-    @Published var cartCount = 0
+    var searchTrimmedKeyword: String {
+        searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
 
-    private var pageNo = 1
+    var searchContentState: MallSearchContentState {
+        if !isSearchActive { return .idle }
+        if searchLoading { return .loading }
+        if let searchError, !searchError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .error
+        }
+        guard let searchResult, !searchResult.isEmpty else { return .empty }
+        return .content
+    }
 
-    func load(sort: Sort? = nil, keyword: String? = nil) {
-        if let sort { self.sort = sort }
-        self.keyword = keyword
-        pageNo = 1
-        isLoading = true
-        Task {
-            defer { isLoading = false }
-            if let resp = try? await MallAPI.spuPage(pageNo: 1, keyword: self.keyword, sortField: self.sort.field, sortAsc: self.sort.asc) {
-                items = resp.list ?? []
-                isEnd = (resp.list?.count ?? 0) < 10
+    var searchSections: [MallSearchGroupSection] {
+        guard let result = searchResult else { return [] }
+        var sections: [MallSearchGroupSection] = []
+        if !result.online.isEmpty {
+            sections.append(makeSearchSection(group: .online, items: result.online))
+        }
+        if !result.party.isEmpty {
+            sections.append(makeSearchSection(group: .party, items: result.party))
+        }
+        if !result.radish.isEmpty {
+            sections.append(makeSearchSection(group: .radish, items: result.radish))
+        }
+        return sections
+    }
+
+    var recommendContentState: MallRecommendContentState {
+        if recommendLoading { return .loading }
+        if let recommendError,
+           !recommendError.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return .error
+        }
+        return recommendItems.isEmpty ? .empty : .content
+    }
+
+    private func makeSearchSection(group: MallSearchGroup, items: [SpuV2ListItem]) -> MallSearchGroupSection {
+        let rows = items.map { item in
+            MallSearchRow(
+                group: group,
+                item: item,
+                title: item.name ?? "",
+                subtitle: Self.searchRowSubtitle(group: group, item: item)
+            )
+        }
+        return MallSearchGroupSection(group: group, rows: rows)
+    }
+
+    /// 结果行副标题：线上/门店 `¥fenToYuan(price)`；萝贝 `{分类} · {价格} 萝贝`（分类空只显示价格）
+    static func searchRowSubtitle(group: MallSearchGroup, item: SpuV2ListItem) -> String {
+        switch group {
+        case .online, .party:
+            return "¥\(fenToYuan(item.price))"
+        case .radish:
+            let priceText = "\(formatRadishPrice(item.price)) 萝贝"
+            let category = (item.categoryName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            return category.isEmpty ? priceText : "\(category) · \(priceText)"
+        }
+    }
+
+    // MARK: - 首屏加载 / 下拉刷新
+
+    func loadInitialIfNeeded() {
+        guard !hasLoaded else { return }
+        hasLoaded = true
+        loadBanners()
+        loadRecommend()
+    }
+
+    func refresh() async {
+        guard !refreshInFlight else { return }
+        refreshInFlight = true
+        defer { refreshInFlight = false }
+        if let task = bannersTask {
+            await task.value
+        }
+        await fetchBanners()
+        if let task = recommendFirstTask {
+            await task.value
+        }
+        await fetchRecommendFirstPage()
+    }
+
+    func loadBanners() {
+        guard bannersTask == nil else { return }
+        bannersTask = Task { [weak self] in
+            await self?.fetchBanners()
+            self?.bannersTask = nil
+        }
+    }
+
+    private func fetchBanners() async {
+        // 轮播失败静默降级：隐藏整个区块，不阻塞搜索/入口/推荐
+        let list = (try? await HomeAPI.banners(position: 3)) ?? []
+        banners = list
+    }
+
+    // MARK: - 为你推荐
+
+    func loadRecommend() {
+        guard recommendFirstTask == nil else { return }
+        recommendFirstTask = Task { [weak self] in
+            await self?.fetchRecommendFirstPage()
+            self?.recommendFirstTask = nil
+        }
+    }
+
+    /// 首次加载失败后的重试
+    func retryRecommend() {
+        guard !recommendLoading, recommendFirstTask == nil else { return }
+        loadRecommend()
+    }
+
+    private func fetchRecommendFirstPage() async {
+        recommendGeneration += 1
+        let generation = recommendGeneration
+        recommendMoreTask?.cancel()
+        recommendMoreTask = nil
+        recommendLoading = true
+        recommendLoadingMore = false
+        recommendError = nil
+        recommendLoadMoreError = nil
+        do {
+            let page = try await MallAPI.spuPageV2(
+                pool: Self.onlinePool,
+                pageNo: 1,
+                pageSize: Self.recommendPageSize
+            )
+            guard generation == recommendGeneration else { return }
+            let list = page.list ?? []
+            let merged = Self.mergeRecommendPage(existing: [], incoming: list)
+            let total = page.total ?? 0
+            recommendItems = merged
+            recommendTotal = total
+            recommendPageNo = 1
+            recommendEnd = Self.isRecommendEnd(
+                mergedSize: merged.count,
+                total: total,
+                lastPageSize: list.count,
+                pageSize: Self.recommendPageSize
+            )
+            recommendLoading = false
+        } catch {
+            guard generation == recommendGeneration else { return }
+            recommendLoading = false
+            if error is CancellationError || Task.isCancelled { return }
+            recommendError = error.localizedDescription
+        }
+    }
+
+    /// 触底自动加载更多；加载中/已结束/待重试错误/搜索态不重复触发
+    func loadRecommendMore() {
+        guard !isSearchActive,
+              !recommendLoading,
+              !recommendLoadingMore,
+              !recommendEnd,
+              recommendLoadMoreError == nil,
+              recommendMoreTask == nil else { return }
+        loadRecommendNextPage()
+    }
+
+    /// 加载更多失败后的手动重试
+    func retryRecommendMore() {
+        guard !recommendLoading,
+              !recommendLoadingMore,
+              !recommendEnd,
+              recommendMoreTask == nil else { return }
+        recommendLoadMoreError = nil
+        loadRecommendNextPage()
+    }
+
+    private func loadRecommendNextPage() {
+        let nextPage = recommendPageNo + 1
+        let generation = recommendGeneration
+        recommendLoadingMore = true
+        recommendLoadMoreError = nil
+        recommendMoreTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let page = try await MallAPI.spuPageV2(
+                    pool: Self.onlinePool,
+                    pageNo: nextPage,
+                    pageSize: Self.recommendPageSize
+                )
+                guard !Task.isCancelled, generation == self.recommendGeneration else { return }
+                let list = page.list ?? []
+                let merged = Self.mergeRecommendPage(existing: self.recommendItems, incoming: list)
+                let total = page.total ?? 0
+                self.recommendItems = merged
+                self.recommendTotal = total
+                self.recommendPageNo = nextPage
+                self.recommendEnd = Self.isRecommendEnd(
+                    mergedSize: merged.count,
+                    total: total,
+                    lastPageSize: list.count,
+                    pageSize: Self.recommendPageSize
+                )
+                self.recommendLoadingMore = false
+                self.recommendLoadMoreError = nil
+                self.recommendMoreTask = nil
+            } catch {
+                guard generation == self.recommendGeneration else { return }
+                self.recommendLoadingMore = false
+                self.recommendMoreTask = nil
+                if Task.isCancelled || error is CancellationError { return }
+                self.recommendLoadMoreError = error.localizedDescription
             }
         }
-        Task { cartCount = (try? await MallAPI.cartCount()) ?? 0 }
     }
 
-    func loadMore() {
-        guard !isLoading, !isLoadingMore, !isEnd else { return }
-        isLoadingMore = true
-        let next = pageNo + 1
-        Task {
-            defer { isLoadingMore = false }
-            guard let resp = try? await MallAPI.spuPage(pageNo: next, keyword: keyword, sortField: sort.field, sortAsc: sort.asc) else { return }
-            let list = resp.list ?? []
-            let existing = Set(items.map(\.id))
-            items += list.filter { !existing.contains($0.id) }
-            pageNo = next
-            isEnd = list.count < 10
+    static func mergeRecommendPage(existing: [SpuV2ListItem], incoming: [SpuV2ListItem]) -> [SpuV2ListItem] {
+        guard !incoming.isEmpty else { return existing }
+        var seen = Set(existing.map(\.id))
+        var merged = existing
+        for item in incoming {
+            if seen.insert(item.id).inserted {
+                merged.append(item)
+            }
+        }
+        return merged
+    }
+
+    /// 对齐安卓 `isRecommendEnd`：空页 / 不足一页 / 去重后数量达到 total
+    static func isRecommendEnd(mergedSize: Int, total: Int64, lastPageSize: Int, pageSize: Int = 20) -> Bool {
+        lastPageSize <= 0 || lastPageSize < pageSize || Int64(mergedSize) >= total
+    }
+
+    // MARK: - 全局搜索（300ms 防抖 + 序号/关键词丢弃过期响应）
+
+    func updateSearchQuery(_ value: String) {
+        if searchQuery == value { return }
+        cancelPendingSearch()
+        let keyword = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if keyword.isEmpty {
+            searchQuery = value
+            searchLoading = false
+            searchError = nil
+            searchResult = nil
+            return
+        }
+        let seq = searchSeq
+        searchQuery = value
+        searchLoading = true
+        searchError = nil
+        searchResult = nil
+        searchDebounceTask = Task { [weak self] in
+            do {
+                try await Task.sleep(nanoseconds: Self.searchDebounceNs)
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled, seq == self.searchSeq else { return }
+            self.searchDebounceTask = nil
+            self.performSearch(keyword)
         }
     }
 
-    /// 加购成功后刷新角标
-    func refreshCartCount() {
-        Task { cartCount = (try? await MallAPI.cartCount()) ?? 0 }
+    /// 键盘搜索键：取消防抖立即查询（空白关键词不发请求）
+    func submitSearch() {
+        let keyword = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        cancelPendingSearch()
+        if keyword.isEmpty {
+            searchLoading = false
+            searchError = nil
+            searchResult = nil
+            return
+        }
+        performSearch(keyword)
+    }
+
+    /// 清空：取消在途请求并立即恢复常规内容（不动 banners / 推荐数据）
+    func clearSearchQuery() {
+        cancelPendingSearch()
+        searchQuery = ""
+        searchLoading = false
+        searchError = nil
+        searchResult = nil
+    }
+
+    /// 搜索失败后重试当前关键词
+    func retrySearch() {
+        let keyword = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !keyword.isEmpty else { return }
+        performSearch(keyword)
+    }
+
+    private func cancelPendingSearch() {
+        searchDebounceTask?.cancel()
+        searchDebounceTask = nil
+        searchTask?.cancel()
+        searchTask = nil
+        searchSeq += 1
+    }
+
+    private func performSearch(_ keyword: String) {
+        searchDebounceTask?.cancel()
+        searchDebounceTask = nil
+        searchTask?.cancel()
+        searchTask = nil
+        searchSeq += 1
+        let seq = searchSeq
+        searchLoading = true
+        searchError = nil
+        searchResult = nil
+        searchTask = Task { [weak self] in
+            do {
+                let resp = try await MallAPI.mallSearch(keyword: keyword)
+                guard let self, !Task.isCancelled else { return }
+                guard self.isFreshSearchResponse(seq: seq, keyword: keyword) else { return }
+                self.searchLoading = false
+                self.searchError = nil
+                self.searchResult = MallSearchResult(resp: resp)
+            } catch {
+                guard let self, !Task.isCancelled else { return }
+                if error is CancellationError { return }
+                guard self.isFreshSearchResponse(seq: seq, keyword: keyword) else { return }
+                self.searchLoading = false
+                self.searchError = error.localizedDescription
+                self.searchResult = nil
+            }
+        }
+    }
+
+    /// 响应是否仍对应当前查询（请求序号一致且关键词未变），否则丢弃过期响应
+    private func isFreshSearchResponse(seq: Int, keyword: String) -> Bool {
+        seq == searchSeq &&
+            searchQuery.trimmingCharacters(in: .whitespacesAndNewlines) == keyword
     }
 }

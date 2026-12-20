@@ -41,39 +41,69 @@ struct WebImage<Placeholder: View>: View {
     /// 拉伸铺满（对齐安卓 ContentScale.FillBounds）：平面图这类按容器百分比标定的图必须整图
     /// 拉伸，cover 等比裁剪会让图上元素与百分比标注错位
     var stretch = false
+    /// 非居中裁切锚点（对应 CSS object-position / 安卓 BiasAlignment）；仅 fill 且非 stretch 时生效，
+    /// nil 保持原有居中布局。商城活动轮播需要 center 37% 用 `UnitPoint(x: 0.5, y: 0.37)`。
+    var fillAnchor: UnitPoint? = nil
     @ViewBuilder var placeholder: () -> Placeholder
 
     @State private var image: UIImage?
 
-    init(url: URL?, contentMode: ContentMode = .fill, stretch: Bool = false,
+    init(url: URL?, contentMode: ContentMode = .fill, stretch: Bool = false, fillAnchor: UnitPoint? = nil,
          @ViewBuilder placeholder: @escaping () -> Placeholder) {
         self.url = url
         self.contentMode = contentMode
         self.stretch = stretch
+        self.fillAnchor = fillAnchor
         self.placeholder = placeholder
     }
 
     var body: some View {
-        // 关键：以 Color.clear 为底座——它总是服从外部 frame 提议，
-        // 避免图片按自身像素尺寸无限撑大（ScrollView 内高度无界时会整页撑爆）
-        Color.clear
-            .overlay {
-                if let image {
-                    if stretch {
-                        // resizable 后不加比例修饰符：直接拉伸到容器（FillBounds）
+        Group {
+            if let anchor = fillAnchor, contentMode == .fill, !stretch {
+                // 非居中裁切：按 CSS object-position 公式换算缩放后的图片偏移，避免近似对齐
+                GeometryReader { geo in
+                    if let image {
+                        let imgSize = image.size
+                        let scale = max(geo.size.width / max(imgSize.width, 1),
+                                        geo.size.height / max(imgSize.height, 1))
+                        let w = imgSize.width * scale
+                        let h = imgSize.height * scale
                         Image(uiImage: image)
                             .resizable()
+                            .frame(width: w, height: h)
+                            .position(
+                                x: (geo.size.width - w) * anchor.x + w / 2,
+                                y: (geo.size.height - h) * anchor.y + h / 2
+                            )
                     } else {
-                        Image(uiImage: image)
-                            .resizable()
-                            .scaledToFill()
+                        placeholder()
+                            .frame(width: geo.size.width, height: geo.size.height)
                     }
-                } else {
-                    placeholder()
                 }
+                .clipped()
+            } else {
+                // 关键：以 Color.clear 为底座——它总是服从外部 frame 提议，
+                // 避免图片按自身像素尺寸无限撑大（ScrollView 内高度无界时会整页撑爆）
+                Color.clear
+                    .overlay {
+                        if let image {
+                            if stretch {
+                                // resizable 后不加比例修饰符：直接拉伸到容器（FillBounds）
+                                Image(uiImage: image)
+                                    .resizable()
+                            } else {
+                                Image(uiImage: image)
+                                    .resizable()
+                                    .scaledToFill()
+                            }
+                        } else {
+                            placeholder()
+                        }
+                    }
+                    .clipped()
             }
-            .clipped()
-            .task(id: url) { await load() }
+        }
+        .task(id: url) { await load() }
     }
 
     private func load() async {
