@@ -38,6 +38,12 @@ targets:
       path: JJT/Info.plist
       properties:
         CFBundleDisplayName: 荆棘兔
+        # 外部深链 scheme（心愿分享链接 jjt://wish/{id} 等）
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: online.tuxiansheng.jjt
+            CFBundleURLSchemes:
+              - jjt
         UILaunchScreen: {}
         UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait]
         ITSAppUsesNonExemptEncryption: false
