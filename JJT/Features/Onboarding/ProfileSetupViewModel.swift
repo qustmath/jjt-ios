@@ -468,7 +468,11 @@ final class ProfileSetupViewModel: ObservableObject {
     func selectProvince(_ provinceId: Int) {
         let province = options?.provinces.first(where: { $0.id == provinceId })
         self.provinceId = provinceId
-        self.cityId = province?.cities.first?.code.flatMap { Int($0) }
+        if let firstCity = province?.cities.first, let value = Int(firstCity.code) {
+            self.cityId = value
+        } else {
+            self.cityId = nil
+        }
         cityTouched = true
         error = nil
     }

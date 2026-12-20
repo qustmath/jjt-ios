@@ -1172,7 +1172,7 @@ struct RegSelectCard: View {
         .overlay {
             shape.stroke(selected ? tone.rgb.opacity(0.72) : Color.white.opacity(0.09), lineWidth: 1)
         }
-        .alpha(muted ? 0.45 : 1)
+        .opacity(muted ? 0.45 : 1)
         .animation(.easeOut(duration: 0.24), value: selected)
     }
 
@@ -1390,7 +1390,7 @@ struct RegInterestGrid: View {
         }
         .buttonStyle(.plain)
         .disabled(atMax)
-        .alpha(atMax ? 0.4 : 1)
+        .opacity(atMax ? 0.4 : 1)
     }
 
     private func cardBackground(on: Bool) -> some View {
@@ -1513,7 +1513,7 @@ struct RegChipFlow: View {
         }
         .buttonStyle(.plain)
         .disabled(atMax)
-        .alpha(atMax ? 0.4 : 1)
+        .opacity(atMax ? 0.4 : 1)
     }
 
     private func customChipView(_ tag: String) -> some View {
