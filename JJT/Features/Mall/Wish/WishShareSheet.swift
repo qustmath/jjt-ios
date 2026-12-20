@@ -373,7 +373,7 @@ struct WishShareSheet: View {
     // MARK: - 调用系统分享
 
     private func runSystemShare() {
-        guard let text = WishShareLogic.shareText(wish: wish),
+        guard let text = WishShareLogic.shareText(wish),
               let link = state.link else {
             state = WishShareLogic.onSystemShareResult(
                 state,
@@ -382,7 +382,7 @@ struct WishShareSheet: View {
             )
             return
         }
-        let subject = WishShareLogic.shareSubject(wish: wish)
+        let subject = WishShareLogic.shareSubject(wish)
         if presentSystemShare(subject: subject, text: text) {
             // 拉起成功：用户取消/返回均保持当前卡片，不显示成功提示、不伪造统计
             state = WishShareLogic.onSystemShareResult(state, outcome: .launched)
