@@ -27,6 +27,7 @@ struct MeView: View {
     @State private var showVipClub = false
     @State private var showTicketWallet = false
     @State private var showAddress = false
+    @State private var showEditProfile = false
     @State private var showMall = false
     @State private var showOrders = false
     @State private var showCouponCenter = false
@@ -185,6 +186,12 @@ struct MeView: View {
         }
         .fullScreenCover(isPresented: $showAddress) {
             AddressListView()
+        }
+        .fullScreenCover(isPresented: $showEditProfile, onDismiss: { vm.load() }) {
+            ProfileEditView(
+                onDone: { showEditProfile = false },
+                onBack: { showEditProfile = false }
+            )
         }
         .fullScreenCover(isPresented: $showMall) {
             MallHomeView()
@@ -556,6 +563,7 @@ struct MeView: View {
                 moreRow("邀请好友", "person.badge.plus") { showInvite = true }
                 moreRow("账号安全", "lock") { showAccountSecurity = true }
                 moreRow("设置", "gearshape") { showSettings = true }
+                moreRow("编辑资料", "pencil") { showEditProfile = true }
                 moreRow("关于我们", "info.circle", divider: false) { showAbout = true }
                 // 退出登录在设置页（对齐安卓，不在更多服务重复）
             }

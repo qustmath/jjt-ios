@@ -544,6 +544,110 @@ final class ProfileSetupViewModel: ObservableObject {
         }
     }
 
+    // MARK: - 编辑资料（一次性提交所有已填字段）
+
+    /// 编辑资料：一次性提交所有已填字段（未填的传 null，不覆盖/不清空）。
+    /// 校验顺序与文案对齐安卓 ProfileSetupViewModel.saveAll。
+    func saveAll() {
+        guard !saving else { return }
+        let trimmedNickname = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmedNickname != originalNickname && !ProfileSetupRules.nicknameValid(nickname) {
+            error = "昵称需为 2-12 个字，且不能包含数字或符号"
+            return
+        }
+        let interestTotal = interests.count + customInterests.count
+        // 兴趣服务端要求 2-6；原本有值被清空时明确报错，避免发 null 造成「保存成功但没改」
+        if interestTotal == 0 && originalInterestTotal > 0 {
+            error = "兴趣标签不能全部清空，请保留 2-6 个"
+            return
+        }
+        if (1...5).contains(interestTotal) || interestTotal > 6 {
+            error = "兴趣标签需选择 2-6 个（当前 \(interestTotal) 个，请删减后保存）"
+            return
+        }
+        let activityTotal = activities.count + customActivities.count
+        if (1...5).contains(activityTotal) || activityTotal > 6 {
+            error = "想一起做的事需选择 2-6 个（当前 \(activityTotal) 个，请删减后保存）"
+            return
+        }
+        if roles.count > 3 {
+            error = "角色偏好最多选择 3 项"
+            return
+        }
+        let request = buildEditRequest()
+        saving = true
+        error = nil
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await ProfileSetupAPI.save(request)
+                self.saving = false
+                self.done = true
+            } catch let caught {
+                self.saving = false
+                let message = caught.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                self.error = message.isEmpty ? "保存失败，请重试" : message
+            }
+        }
+    }
+
+    /// 编辑资料请求体：逐项对齐安卓 buildEditRequest（未涉及字段为 nil，不覆盖/不清空）
+    private func buildEditRequest() -> ProfileSetupSaveReq {
+        let trimmedNickname = nickname.trimmingCharacters(in: .whitespacesAndNewlines)
+        let interestTotal = interests.count + customInterests.count
+        let activityTotal = activities.count + customActivities.count
+        let validSex: Int? = {
+            guard let sexValue = sex, sexValue == 1 || sexValue == 2 else { return nil }
+            return sexValue
+        }()
+        let nicknameChanged = trimmedNickname != originalNickname
+        let nicknameValue: String? = (nicknameChanged && ProfileSetupRules.nicknameValid(trimmedNickname)) ? trimmedNickname : nil
+        let birthdayValue: String? = (originalBirthday != nil || birthdayTouched) ? ProfileSetupDate.format(birthday) : nil
+        let hiddenAttrValue: String? = {
+            guard let raw = hiddenAttr,
+                  !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return raw
+        }()
+        let rolesValue: [String]? = (1...3).contains(roles.count) ? roles : nil
+        let heightValue: Int? = (originalHeight != nil || measureTouched) ? height : nil
+        let weightValue: Int? = (originalWeight != nil || measureTouched) ? weight : nil
+        // 0 且原本为空 = 不传；2-6 = 覆盖；清空已有值 / 1 / 7+ 在 saveAll 已拦
+        let interestsValue: [String]? = (2...6).contains(interestTotal) ? Array(interests) : nil
+        let customInterestsValue: [String]? = (2...6).contains(interestTotal) ? customInterests : nil
+        let purposeValue: String? = {
+            guard let raw = purpose,
+                  !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return raw
+        }()
+        // 想一起做的事允许清空（0 个时显式传空数组）
+        let activitiesList: [String] = activityTotal == 0 ? [] : Array(activities)
+        let customActivitiesList: [String] = activityTotal == 0 ? [] : customActivities
+        let hometownValue: Int? = (originalCityId != nil || cityTouched) ? cityId : nil
+        let avatarValue: String? = {
+            guard let raw = avatar,
+                  !raw.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+            return raw
+        }()
+        return ProfileSetupSaveReq(
+            sex: validSex,
+            nickname: nicknameValue,
+            birthday: birthdayValue,
+            hiddenAttr: hiddenAttrValue,
+            roles: rolesValue,
+            height: heightValue,
+            weight: weightValue,
+            careerCode: careerCode,
+            incomeCode: incomeCode,
+            interests: interestsValue,
+            customInterests: customInterestsValue,
+            purpose: purposeValue,
+            activities: activitiesList,
+            customActivities: customActivitiesList,
+            hometownAreaId: hometownValue,
+            avatar: avatarValue
+        )
+    }
+
     private func validate() -> String? {
         switch step {
         case .basic:

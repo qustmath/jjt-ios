@@ -766,6 +766,8 @@ struct RegAttributeGrid: View {
     let sex: Int?
     let tone: RegTone
     let onSelect: (String) -> Void
+    /// 编辑资料模式：传 onShowTip 后不再行内铺开说明，改为选中后显示「查看说明」胶囊并回调
+    var onShowTip: ((OptionHiddenAttr) -> Void)? = nil
 
     private var visibleAttrs: [OptionHiddenAttr] {
         attrs.filter { $0.allowedFor(sex: sex) }
@@ -785,14 +787,38 @@ struct RegAttributeGrid: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                VStack(alignment: .leading, spacing: 10) {
+            if let showTip = onShowTip {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
                     rowView(row)
-                    if let selectedAttr = row.first(where: { $0.code == selected }),
-                       let tip = selectedAttr.tip,
-                       !tip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        tipView(selectedAttr, tip: tip)
-                            .transition(.regInlineTip)
+                }
+                if let selectedAttr = visibleAttrs.first(where: { $0.code == selected }) {
+                    Button {
+                        showTip(selectedAttr)
+                    } label: {
+                        Text("查看「\(selectedAttr.label)」属性说明")
+                            .font(.system(size: 11))
+                            .foregroundStyle(tone.accent)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 9)
+                            .background(tone.rgb.opacity(0.08))
+                            .clipShape(Capsule())
+                            .overlay(
+                                Capsule().stroke(tone.rgb.opacity(0.22), lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("查看\(selectedAttr.label)属性说明")
+                }
+            } else {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    VStack(alignment: .leading, spacing: 10) {
+                        rowView(row)
+                        if let selectedAttr = row.first(where: { $0.code == selected }),
+                           let tip = selectedAttr.tip,
+                           !tip.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                            tipView(selectedAttr, tip: tip)
+                                .transition(.regInlineTip)
+                        }
                     }
                 }
             }
@@ -929,8 +955,10 @@ struct RegAvatarPicker: View {
     let tone: RegTone
     let uploading: Bool
     @Binding var pickerItem: PhotosPickerItem?
+    /// 编辑资料紧凑态：预览 104（默认 148，保留 03 页原尺寸）
+    var compact: Bool = false
 
-    private var size: CGFloat { 148 }
+    private var size: CGFloat { compact ? 104 : 148 }
 
     private var hasAvatar: Bool {
         guard let value = avatar else { return false }
