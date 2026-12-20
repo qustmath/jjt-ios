@@ -33,13 +33,20 @@ struct AcademyHomeView: View {
     @StateObject private var vm = AcademyListViewModel()
     @State private var filtersOpen = false
     @State private var teacherTarget: AcademyTeacherTarget?
+    @State private var showMyUnlocks = false
 
     var body: some View {
         ZStack {
             Noir.noir.ignoresSafeArea()
 
             VStack(spacing: 0) {
-                QuizTopBar(title: "学园", subtitle: "ACADEMY", onBack: onBack)
+                QuizTopBar(
+                    title: "学园",
+                    subtitle: "ACADEMY",
+                    onBack: onBack,
+                    actionIcon: "bag",
+                    onAction: { showMyUnlocks = true }
+                )
                 Rectangle().fill(Noir.goldLine).frame(height: 1)
                 searchField
                 filterRow
@@ -73,6 +80,9 @@ struct AcademyHomeView: View {
         .onDisappear { vm.cancelInFlight() }
         .fullScreenCover(item: $teacherTarget) { target in
             AcademyClassroomView(teacherUserId: target.id)
+        }
+        .fullScreenCover(isPresented: $showMyUnlocks) {
+            MyUnlocksView()
         }
         .jjtPageGestures()
     }

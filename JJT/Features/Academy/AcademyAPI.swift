@@ -100,7 +100,7 @@ struct AcademyTeacherListResult: Decodable {
     let total: Int?
 }
 
-// MARK: - 后续票 42/43 共用 DTO（字段对齐 AcademyApi.kt，本轮不调用）
+// MARK: - 票 42/43 共用 DTO（字段对齐 AcademyApi.kt）
 
 struct AcademyLesson: Decodable {
     let id: Int64?
@@ -270,5 +270,57 @@ enum AcademyAPI {
     /// 路径与 Android `AcademyApi.teacherDetail` 一致；业务错误（如 ACADEMY_DISABLED / ACADEMY_TEACHER_NOT_EXISTS）原样抛出由 VM 展示服务端文案
     static func teacherDetail(teacherUserId: Int64) async throws -> AcademyTeacherDetail {
         try await APIClient.shared.get("app-api/social/academy/teacher/\(teacherUserId)")
+    }
+
+    // MARK: - 课程播放 / 付费解锁 / 收藏（票 43）
+
+    /// 课程详情（播放页）：服务端已把整套已购合成进每个 lesson.unlocked，并算好 price / singleTotal / saving，客户端只渲染
+    /// 业务错误（课程不存在/未购买且已下架等）原样抛出由 VM 展示服务端文案
+    static func courseDetail(courseId: Int64) async throws -> AcademyCourseDetail {
+        try await APIClient.shared.get("app-api/social/academy/course/\(courseId)")
+    }
+
+    /// 解锁课程内容：lessonId=0 整套、>0 单视频；扣兔币并给老师 50% 分账（服务端单事务）
+    /// 失败抛业务错误（支付密码错误/未设置/已解锁/无需付费/余额不足），交给 PayPasswordGuard 弹窗内展示服务端文案
+    static func unlock(courseId: Int64, lessonId: Int64, payPassword: String) async throws -> Bool {
+        try await APIClient.shared.post(
+            "app-api/social/academy/unlock",
+            body: AcademyUnlockReq(courseId: courseId, lessonId: lessonId, payPassword: payPassword)
+        )
+    }
+
+    /// 收藏 / 取消收藏（幂等 toggle，后端原位复活语义）
+    /// 返回 true=已收藏，false=已取消收藏
+    static func toggleFavorite(courseId: Int64, lessonId: Int64) async throws -> Bool {
+        try await APIClient.shared.post(
+            "app-api/social/academy/favorite",
+            body: AcademyFavoriteReq(courseId: courseId, lessonId: lessonId)
+        )
+    }
+
+    /// 批量查收藏态：返回集合中 0 表示整套课程收藏，>0 表示对应 lessonId 收藏
+    static func checkFavorited(courseId: Int64, lessonIds: [Int64]? = nil) async throws -> Set<Int64> {
+        var query: [String: String] = ["courseId": String(courseId)]
+        if let lessonIds, !lessonIds.isEmpty {
+            query["lessonIds"] = lessonIds.map { String($0) }.joined(separator: ",")
+        }
+        let list: [Int64] = try await APIClient.shared.get("app-api/social/academy/favorite/check", query: query)
+        return Set(list)
+    }
+
+    /// 我的收藏（kind=all|category|lesson；category 为 lessonId==0 的课程分类收藏，lesson 为 lessonId>0 的单视频收藏）
+    static func favoriteList(kind: String = "all") async throws -> [AcademyFavoriteItem] {
+        try await APIClient.shared.get("app-api/social/academy/favorite/list", query: ["kind": kind])
+    }
+
+    /// 我的已购：后端联表带出课程标题/封面，含下架课程（保留已购用户回看）
+    static func unlockList(courseId: Int64? = nil) async throws -> [AcademyUnlockItem] {
+        var query: [String: String]?
+        if let courseId {
+            query = ["courseId": String(courseId)]
+        } else {
+            query = nil
+        }
+        return try await APIClient.shared.get("app-api/social/academy/unlock/list", query: query)
     }
 }
