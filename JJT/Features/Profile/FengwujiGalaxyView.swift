@@ -187,9 +187,9 @@ final class FengwujiViewModel: ObservableObject {
 
 // MARK: - 星系页
 
-/// 风物集星系（票 35）：银河视频 + poster 兜底 + 5 星点 + 顶栏 + 模块页壳。
+/// 风物集星系（票 35）：银河视频 + poster 兜底 + 5 星点 + 顶栏 + 模块页。
 ///
-/// <p>对齐安卓 FengwujiGalaxyScreen.kt；模块内容轮播与共享元素详情由票 36 接入。
+/// <p>对齐安卓 FengwujiGalaxyScreen.kt；票 36 已接入五模块轮播页与共享元素详情层。
 struct FengwujiGalaxyView: View {
 
     let userId: Int64
@@ -198,6 +198,8 @@ struct FengwujiGalaxyView: View {
     @StateObject private var vm = FengwujiViewModel()
     @Environment(\.dismiss) private var dismiss
     @State private var selectedId: String?
+    @State private var detailRequest: FengwujiDetailRequest?
+    @State private var showQuizList = false
 
     private var selectedNode: FengwujiNodeSpec? {
         FengwujiNodes.node(selectedId)
@@ -227,28 +229,68 @@ struct FengwujiGalaxyView: View {
             }
 
             if let node = selectedNode {
-                FengwujiModuleShellView(
+                FengwujiModulePageView(
                     node: node,
                     data: vm.data,
                     loading: vm.loading,
                     error: vm.error,
                     onBack: { selectedId = nil },
-                    onRetry: { vm.load(userId: userId) }
+                    onRetry: { vm.load(userId: userId) },
+                    onStartQuiz: { showQuizList = true },
+                    onOpenDetail: { card, origin in
+                        detailRequest = FengwujiDetailRequest(card: card, node: node, origin: origin)
+                    }
                 )
+                .id(node.id)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
                 .zIndex(1)
+                .accessibilityHidden(detailRequest != nil)
+                .allowsHitTesting(detailRequest == nil)
             }
 
             headerOverlay
                 .zIndex(2)
+                .accessibilityHidden(detailRequest != nil)
+                .allowsHitTesting(detailRequest == nil)
+
+            // 详情层最后组合，盖住模块页与顶栏；返回键/返回胶囊先由详情层消费
+            if let request = detailRequest {
+                FengwujiDetailOverlayView(
+                    request: request,
+                    isSelf: vm.data?.isSelf == true,
+                    quizVisible: quizVisible(for: request),
+                    onClosed: { detailRequest = nil }
+                )
+                .zIndex(3)
+            }
         }
         .ignoresSafeArea()
+        .coordinateSpace(name: FengwujiCoordinateSpace.root)
         .animation(.easeOut(duration: 0.34), value: selectedId)
         .onAppear { vm.load(userId: userId) }
         .onChange(of: userId) { _, newUserId in
             selectedId = nil
+            detailRequest = nil
+            showQuizList = false
             vm.load(userId: newUserId)
         }
+        .onChange(of: selectedId) { _, _ in
+            detailRequest = nil
+            showQuizList = false
+        }
+        .fullScreenCover(isPresented: $showQuizList, onDismiss: { vm.load(userId: userId) }) {
+            QuizListView()
+        }
+    }
+
+    /// 聚合快照里当前测验的权威 visible；卡片已不在快照时返回 nil（详情回退卡片快照）
+    private func quizVisible(for request: FengwujiDetailRequest) -> Bool? {
+        guard let quizId = request.card.quizId else { return nil }
+        guard let card = vm.data?.quiz?.cards?.first(where: { card in
+            guard let cardQuizId = card.quizId else { return false }
+            return cardQuizId == quizId
+        }) else { return nil }
+        return card.visible
     }
 
     // MARK: - 覆盖层
@@ -506,182 +548,6 @@ private struct FengwujiGalaxyNameLabelView: View {
         .frame(maxWidth: .infinity)
         .frame(height: 28)
     }
-}
-
-// MARK: - 模块页壳（票 35；卡片轮播/详情由票 36 接入）
-
-private struct FengwujiModuleShellView: View {
-
-    let node: FengwujiNodeSpec
-    let data: FengwujiResp?
-    let loading: Bool
-    let error: Bool
-    let onBack: () -> Void
-    let onRetry: () -> Void
-
-    private var accent: Color { node.color }
-    private var refreshFailed: Bool { data != nil && error }
-
-    var body: some View {
-        ZStack {
-            LinearGradient(
-                colors: [node.deep.opacity(0.96), FengwujiPalette.argb(0xFF070508)],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-            .ignoresSafeArea()
-
-            VStack(alignment: .leading, spacing: 0) {
-                titleBlock
-                    .padding(.horizontal, 28)
-                if refreshFailed {
-                    retryRefreshButton
-                }
-                Spacer().frame(height: 14)
-                mainArea
-                backButtonRow
-                Spacer().frame(height: 18)
-            }
-            .padding(.top, JJTMetrics.topSafeInset + 64)
-            .padding(.bottom, fengwujiBottomSafeInset)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var titleBlock: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            Text("风物集 · 五颗星体")
-                .font(.system(size: 9))
-                .tracking(2)
-                .foregroundStyle(accent.opacity(0.68))
-            Spacer().frame(height: 8)
-            Text(node.name)
-                .font(.system(size: 28, design: .serif))
-                .tracking(1.2)
-                .foregroundStyle(accent)
-            Spacer().frame(height: 6)
-            Text(node.description)
-                .font(.system(size: 10))
-                .lineSpacing(6)
-                .foregroundStyle(Color.white.opacity(0.46))
-                .lineLimit(2)
-                .truncationMode(.tail)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    /// 刷新失败（保留旧 data）时的可点文字（描述下 / 上距 4）
-    private var retryRefreshButton: some View {
-        Button(action: onRetry) {
-            Text("刷新失败 · 点击重试")
-                .font(.system(size: 10))
-                .foregroundStyle(accent.opacity(0.8))
-                .padding(.horizontal, 28)
-                .padding(.vertical, 4)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var mainArea: some View {
-        ZStack {
-            if data != nil {
-                modulePlaceholder
-            } else if error && !loading {
-                failurePlaceholder
-            } else {
-                loadingSpinner
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    /// 票 36 接入模块轮播卡片与详情；本票只保留轻量模块色容器，不伪造卡片数据。
-    private var modulePlaceholder: some View {
-        // 票 36 接入模块轮播卡片与详情
-        RoundedRectangle(cornerRadius: 25)
-            .fill(
-                LinearGradient(
-                    colors: [node.deep.opacity(0.98), FengwujiPalette.argb(0xFF070508)],
-                    startPoint: .top,
-                    endPoint: .bottom
-                )
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 25)
-                    .stroke(accent.opacity(0.28), lineWidth: 1)
-            )
-            .padding(.horizontal, 28)
-            .padding(.bottom, 16)
-    }
-
-    private var loadingSpinner: some View {
-        ProgressView()
-            .progressViewStyle(.circular)
-            .tint(accent)
-            .scaleEffect(1.3)
-    }
-
-    private var failurePlaceholder: some View {
-        VStack(spacing: 0) {
-            Text("风物集 · 加载失败")
-                .font(.system(size: 9))
-                .tracking(1.2)
-                .foregroundStyle(accent.opacity(0.65))
-            Spacer().frame(height: 6)
-            Text("星轨暂时失联")
-                .font(.system(size: 24, design: .serif))
-                .foregroundStyle(FengwujiPalette.argb(0xFFF0DDBA))
-                .multilineTextAlignment(.center)
-            Spacer().frame(height: 8)
-            Text("网络开小差了，点击下方重新加载")
-                .font(.system(size: 10))
-                .lineSpacing(5)
-                .foregroundStyle(Color.white.opacity(0.42))
-                .multilineTextAlignment(.center)
-            Spacer().frame(height: 18)
-            Button(action: onRetry) {
-                Text("重新加载")
-                    .font(.system(size: 11))
-                    .foregroundStyle(accent)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, 9)
-                    .overlay(Capsule().stroke(accent.opacity(0.45), lineWidth: 1))
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("重新加载")
-        }
-        .padding(.horizontal, 28)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var backButtonRow: some View {
-        HStack(spacing: 0) {
-            Spacer(minLength: 0)
-            Button(action: onBack) {
-                HStack(spacing: 4) {
-                    Text("←")
-                        .font(.system(size: 12))
-                    Text("返回星系")
-                        .font(.system(size: 10))
-                }
-                .foregroundStyle(Color.white.opacity(0.55))
-                .padding(.horizontal, 14)
-                .padding(.vertical, 8)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("返回星系")
-            Spacer(minLength: 0)
-        }
-    }
-}
-
-private var fengwujiBottomSafeInset: CGFloat {
-    let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene
-    return scene?.windows.first?.safeAreaInsets.bottom ?? 0
 }
 
 // MARK: - 视频背景（对齐安卓 GalaxyVideoBackground）
