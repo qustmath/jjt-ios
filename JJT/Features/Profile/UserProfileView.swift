@@ -1057,6 +1057,8 @@ private struct TagChipView: View {
         Text(text)
             .font(.system(size: 12, weight: .bold))
             .foregroundStyle(textColor)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
             .padding(.horizontal, 10)
             .padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 8).fill(accent.opacity(0.15)))

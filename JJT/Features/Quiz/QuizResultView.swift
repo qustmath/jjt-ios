@@ -51,6 +51,14 @@ struct QuizResultView: View {
         .fullScreenCover(isPresented: $showSharePost) {
             CreatePostView(initialContent: shareText)
         }
+        .alert("提示", isPresented: Binding(
+            get: { vm.visibilityError != nil },
+            set: { if !$0 { vm.visibilityError = nil } }
+        )) {
+            Button("知道了") { vm.visibilityError = nil }
+        } message: {
+            Text(vm.visibilityError ?? "")
+        }
     }
 
     /// 分享文案：标题 + 副标题 + 描述（对齐安卓 buildString）
@@ -206,6 +214,10 @@ struct QuizResultView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 0) {
+            // 可见性开关（属性测试结果；visible 未知时不显示，避免误导）
+            if vm.resultInfo != nil {
+                visibilityRow
+            }
             Rectangle().fill(Noir.goldLine).frame(height: 1)
             HStack(spacing: 12) {
                 Button { reviewId = quizId } label: {
@@ -243,6 +255,46 @@ struct QuizResultView: View {
             .padding(.vertical, 12)
         }
     }
+
+    /// 可见性开关行（对齐安卓 QuizResultScreen 底部；仅本人结果页，默认仅自己可见）
+    private var visibilityRow: some View {
+        let visible = vm.resultInfo?.visible ?? 0
+        return HStack {
+            Text("属性测试结果")
+                .font(.system(size: 12))
+                .foregroundStyle(.white.opacity(0.55))
+            Spacer()
+            Button {
+                vm.setVisibility(quizId: quizId, visible: visible == 1 ? 0 : 1)
+            } label: {
+                Text(visibilityTitle(visible: visible))
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(visible == 1 ? Noir.goldLight : Color.white.opacity(0.6))
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 7)
+                    .background(
+                        Capsule().fill(visible == 1 ? Noir.gold.opacity(0.15) : Color.white.opacity(0.05))
+                    )
+                    .overlay(
+                        Capsule().stroke(
+                            visible == 1 ? Noir.gold.opacity(0.55) : Color.white.opacity(0.15),
+                            lineWidth: 1
+                        )
+                    )
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .disabled(vm.savingVisibility)
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+    }
+
+    private func visibilityTitle(visible: Int) -> String {
+        if vm.savingVisibility { return "保存中…" }
+        if visible == 1 { return "对外可见" }
+        return "仅自己可见"
+    }
 }
 
 // MARK: - ViewModel（对齐安卓 QuizResultViewModel）
@@ -255,8 +307,35 @@ final class QuizResultViewModel: ObservableObject {
     @Published var resultDetail: ResultDetailInfo?
     @Published var dimScores: [String: Int] = [:]
     @Published var dimLabels: [String: String] = [:]
+    @Published var savingVisibility = false
+    @Published var visibilityError: String?
 
     var hasResult: Bool { resultInfo != nil || resultDetail != nil }
+
+    /// 设置属性测试结果是否对外可见（对齐安卓 setVisibility：防重复提交，失败保留原状态并提示）
+    func setVisibility(quizId: Int64, visible: Int) {
+        guard !savingVisibility else { return }
+        savingVisibility = true
+        visibilityError = nil
+        Task {
+            do {
+                _ = try await QuizAPI.setVisibility(quizId: quizId, visible: visible)
+                guard resultInfo?.quizId == quizId else {
+                    savingVisibility = false
+                    return
+                }
+                if var info = resultInfo, info.quizId == quizId {
+                    info.visible = visible
+                    resultInfo = info
+                }
+                savingVisibility = false
+            } catch {
+                savingVisibility = false
+                let message = error.localizedDescription.trimmingCharacters(in: .whitespacesAndNewlines)
+                visibilityError = message.isEmpty ? "设置失败，请稍后重试" : message
+            }
+        }
+    }
 
     func load(quizId: Int64) {
         Task {

@@ -4,13 +4,16 @@ import UIKit
 // MARK: - 共享元素详情层（票 36；对齐安卓 FengwujiDetail.kt）
 
 /// 全屏共享元素详情层：从卡片 origin 矩形展开到全屏（0.46s 线性），返回反向缩回后回调关闭。
-/// 本票仅做属性测试详情只读展示（可见性开关留给票 37），分享仅本地预览 toast。
+/// 属性测试详情复用完整结果，并在本人视角提供可见性开关（票 37）；分享仅本地预览 toast。
 struct FengwujiDetailOverlayView: View {
 
     let request: FengwujiDetailRequest
     let isSelf: Bool
     /// 聚合快照里当前测验的权威 visible；nil=未知（回退卡片快照）
     let quizVisible: Bool?
+    /// 当前测验正在保存可见性（全局单飞，任意测验保存中当前详情也显示保存中）
+    let savingVisibility: Bool
+    let onSetQuizVisibility: (Int64, Int) -> Void
     let onClosed: () -> Void
 
     @State private var progress: CGFloat = 0
@@ -31,12 +34,14 @@ struct FengwujiDetailOverlayView: View {
                     request: request,
                     isSelf: isSelf,
                     quizVisible: quizVisible,
+                    savingVisibility: savingVisibility,
                     contentAlpha: detailContentAlpha(progress: p),
                     quizVM: quizVM,
                     quizRequestedId: requestedQuizId,
                     onBack: { dismiss() },
                     onRetryQuiz: { retryQuizLoad() },
-                    onShareQuiz: { showSharePreviewToast() }
+                    onShareQuiz: { showSharePreviewToast() },
+                    onSetQuizVisibility: onSetQuizVisibility
                 )
             }
             if let toast = shareToast {
@@ -206,12 +211,14 @@ private struct FengwujiDetailContentView: View {
     let request: FengwujiDetailRequest
     let isSelf: Bool
     let quizVisible: Bool?
+    let savingVisibility: Bool
     let contentAlpha: CGFloat
     @ObservedObject var quizVM: QuizResultViewModel
     let quizRequestedId: Int64?
     let onBack: () -> Void
     let onRetryQuiz: () -> Void
     let onShareQuiz: () -> Void
+    let onSetQuizVisibility: (Int64, Int) -> Void
 
     private var card: WindCardUi { request.card }
     private var node: FengwujiNodeSpec { request.node }
@@ -475,16 +482,45 @@ private struct FengwujiDetailContentView: View {
     // MARK: - 属性测试详情区块
 
     private func quizDetailSection(accent: Color) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        let quizId = card.quizId
+        let loading = quizVM.isLoading || quizRequestedId != quizId
+        let hasAuthoritativeVisible = quizVisible != nil
+        let toggleEnabled = isSelf && card.kind == .quiz && quizId != nil
+            && quizMatches && hasAuthoritativeVisible && !loading && !savingVisibility
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .center, spacing: 0) {
                 Text("属性测试结果")
                     .font(.system(size: 10))
                     .foregroundStyle(Color.white.opacity(0.50))
                 Spacer(minLength: 0)
-                // 票 37 会在此接入可见性开关；本票只读展示服务端聚合值，不放可点开关
-                Text(liveVisible ? "对外可见" : "仅自己可见")
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color.white.opacity(0.38))
+                if isSelf, card.kind == .quiz, let quizId = card.quizId {
+                    Button {
+                        onSetQuizVisibility(quizId, liveVisible ? 0 : 1)
+                    } label: {
+                        Text(quizVisibilityTitle(loading: loading))
+                            .font(.system(size: 11))
+                            .foregroundStyle(liveVisible ? accent : Color.white.opacity(0.60))
+                            .padding(.horizontal, 13)
+                            .padding(.vertical, 7)
+                            .background(
+                                Capsule().fill(liveVisible ? accent.opacity(0.15) : Color.white.opacity(0.05))
+                            )
+                            .overlay(
+                                Capsule().stroke(
+                                    liveVisible ? accent.opacity(0.55) : Color.white.opacity(0.15),
+                                    lineWidth: 1
+                                )
+                            )
+                            .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!toggleEnabled)
+                    .accessibilityLabel("属性测试结果可见性")
+                } else {
+                    Text(liveVisible ? "对外可见" : "仅自己可见")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Color.white.opacity(0.38))
+                }
             }
             Spacer().frame(height: 12)
             HStack(alignment: .center, spacing: 0) {
@@ -500,6 +536,13 @@ private struct FengwujiDetailContentView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func quizVisibilityTitle(loading: Bool) -> String {
+        if savingVisibility { return "保存中…" }
+        if loading { return "读取中…" }
+        if !quizMatches || quizVisible == nil { return "暂不可用" }
+        return liveVisible ? "对外可见" : "仅自己可见"
     }
 
     private var shareCapsuleButton: some View {

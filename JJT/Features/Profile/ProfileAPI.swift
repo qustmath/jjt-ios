@@ -241,6 +241,39 @@ struct FengwujiQuizCard: Decodable {
     let updatedAt: String?
 }
 
+// MARK: - 风物集快照本地更新（票 37；对齐安卓 FengwujiResp.withQuizVisible）
+
+extension FengwujiResp {
+    /// 只替换对应测验卡，其他模块/卡片保持不变
+    func withQuizVisible(quizId: Int64, visible: Bool) -> FengwujiResp {
+        guard let module = quiz, let cards = module.cards else { return self }
+        let updatedCards = cards.map { card in
+            guard card.quizId == quizId else { return card }
+            return FengwujiQuizCard(
+                quizId: card.quizId,
+                name: card.name,
+                label: card.label,
+                visible: visible,
+                updatedAt: card.updatedAt
+            )
+        }
+        return FengwujiResp(
+            isSelf: isSelf,
+            litTotal: litTotal,
+            total: total,
+            stores: stores,
+            knowledge: knowledge,
+            orders: orders,
+            badges: badges,
+            quiz: FengwujiQuizModule(
+                lit: module.lit,
+                total: module.total,
+                cards: updatedCards
+            )
+        )
+    }
+}
+
 struct FollowUser: Decodable, Identifiable {
     let userId: Int64
     let nickname: String?

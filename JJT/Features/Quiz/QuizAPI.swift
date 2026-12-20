@@ -71,6 +71,8 @@ struct MyResultInfo: Decodable {
     let resultKey: String?
     let resultTitle: String?
     let dimScoresJson: String?
+    /// 是否对外可见（0 仅自己 / 1 对外；服务端 /my-results 返回，缺省 nil 按不可见处理）
+    var visible: Int?
     let createTime: String?
 }
 
@@ -115,5 +117,13 @@ enum QuizAPI {
 
     static func resultDetail(quizId: Int64, resultKey: String) async throws -> ResultDetailInfo {
         try await APIClient.shared.get("app-api/social/quiz/result-detail", query: ["quizId": String(quizId), "resultKey": resultKey])
+    }
+
+    /// 设置属性测试结果是否对外可见（visible: 0 仅自己 / 1 对外；对齐安卓 QuizApi.setVisibility）
+    static func setVisibility(quizId: Int64, visible: Int) async throws -> Bool {
+        try await APIClient.shared.put(
+            "app-api/social/quiz/\(quizId)/visibility",
+            query: ["visible": String(visible)]
+        )
     }
 }

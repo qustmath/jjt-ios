@@ -145,6 +145,10 @@ final class FengwujiViewModel: ObservableObject {
     @Published var loading = true
     @Published var data: FengwujiResp?
     @Published var error = false
+    /// 票 37：当前正在保存可见性的 quizId；nil 表示没有保存请求
+    @Published var savingVisibilityQuizId: Int64? = nil
+    /// 票 37：可见性保存失败提示（由星系页本地 toast 消费）
+    @Published var visibilityError: String?
 
     private var loadGeneration = 0
     private var loadTask: Task<Void, Never>?
@@ -183,6 +187,40 @@ final class FengwujiViewModel: ObservableObject {
             }
         }
     }
+
+    /// 票 37：风物集详情内可见性保存（对齐安卓 FengwujiViewModel.setQuizVisibility）。
+    /// 全局单飞保存；成功后按 quizId 只改对应测验卡并重拉权威聚合（新代次作废旧在途 load）。
+    func setQuizVisibility(quizId: Int64, visible: Int) {
+        guard savingVisibilityQuizId == nil else { return }
+        savingVisibilityQuizId = quizId
+        visibilityError = nil
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                _ = try await QuizAPI.setVisibility(quizId: quizId, visible: visible)
+                guard !Task.isCancelled else {
+                    self.savingVisibilityQuizId = nil
+                    return
+                }
+                if let data = self.data {
+                    self.data = data.withQuizVisible(quizId: quizId, visible: visible == 1)
+                }
+                self.savingVisibilityQuizId = nil
+                if let userId = self.lastUserId {
+                    self.load(userId: userId)
+                }
+            } catch is CancellationError {
+                self.savingVisibilityQuizId = nil
+            } catch {
+                guard !Task.isCancelled else {
+                    self.savingVisibilityQuizId = nil
+                    return
+                }
+                self.savingVisibilityQuizId = nil
+                self.visibilityError = "设置失败，请稍后重试"
+            }
+        }
+    }
 }
 
 // MARK: - 星系页
@@ -200,6 +238,7 @@ struct FengwujiGalaxyView: View {
     @State private var selectedId: String?
     @State private var detailRequest: FengwujiDetailRequest?
     @State private var showQuizList = false
+    @State private var localToast: String?
 
     private var selectedNode: FengwujiNodeSpec? {
         FengwujiNodes.node(selectedId)
@@ -259,19 +298,46 @@ struct FengwujiGalaxyView: View {
                     request: request,
                     isSelf: vm.data?.isSelf == true,
                     quizVisible: quizVisible(for: request),
+                    savingVisibility: vm.savingVisibilityQuizId != nil && request.card.kind == .quiz,
+                    onSetQuizVisibility: { quizId, visible in
+                        vm.setQuizVisibility(quizId: quizId, visible: visible)
+                    },
                     onClosed: { detailRequest = nil }
                 )
                 .zIndex(3)
+            }
+
+            // 本页 toast（详情层/fullScreenCover 下全局 toast 可能被遮挡）
+            if let localToast {
+                VStack(spacing: 0) {
+                    Spacer(minLength: 0)
+                    Text(localToast)
+                        .font(.system(size: 13))
+                        .foregroundStyle(Noir.ivory)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(Noir.noir3.opacity(0.95), in: Capsule())
+                        .padding(.bottom, 100)
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+                .zIndex(4)
             }
         }
         .ignoresSafeArea()
         .coordinateSpace(name: FengwujiCoordinateSpace.root)
         .animation(.easeOut(duration: 0.34), value: selectedId)
         .onAppear { vm.load(userId: userId) }
+        .onChange(of: vm.visibilityError) { _, message in
+            guard let message else { return }
+            showLocalToast(message)
+        }
         .onChange(of: userId) { _, newUserId in
             selectedId = nil
             detailRequest = nil
             showQuizList = false
+            localToast = nil
             vm.load(userId: newUserId)
         }
         .onChange(of: selectedId) { _, _ in
@@ -291,6 +357,16 @@ struct FengwujiGalaxyView: View {
             return cardQuizId == quizId
         }) else { return nil }
         return card.visible
+    }
+
+    private func showLocalToast(_ text: String) {
+        withAnimation { localToast = text }
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 1_500_000_000)
+            if localToast == text {
+                withAnimation { localToast = nil }
+            }
+        }
     }
 
     // MARK: - 覆盖层
