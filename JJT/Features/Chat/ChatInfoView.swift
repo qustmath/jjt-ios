@@ -36,6 +36,12 @@ struct ChatInfoView: View {
     @State private var showDissolveConfirm = false
     /// 群管理页里解散/退群成功后，等该页关闭再退出聊天
     @State private var exitAfterGroupSettings = false
+    /// 完整群成员列表（成员卡「查看更多」）
+    @State private var showMemberList = false
+    /// 成员列表内点成员进主页返回后，等成员列表关闭再关闭本页回群聊
+    @State private var leaveAfterMemberList = false
+    /// 成员网格点成员进主页返回后关闭本页回群聊（对齐安卓 popUpTo chat-info inclusive）
+    @State private var leaveAfterProfile = false
 
     private struct ProfileTarget: Identifiable { let id: Int64 }
 
@@ -110,6 +116,9 @@ struct ChatInfoView: View {
                 exitAfterGroupSettings = false
                 onQuitGroup?()
                 dismiss()
+            } else {
+                // 群管理里踢人/审批入群/邀请等会改变成员与人数，普通返回时刷新人数/角色与成员首屏
+                vm.reloadMembers()
             }
         }) {
             GroupSettingsView(imGroupId: peerId, onExited: {
@@ -117,10 +126,31 @@ struct ChatInfoView: View {
                 showGroupSettings = false
             })
         }
+        // 完整群成员列表（成员卡「查看更多」）
+        .fullScreenCover(isPresented: $showMemberList, onDismiss: {
+            if leaveAfterMemberList {
+                leaveAfterMemberList = false
+                dismiss()
+            }
+        }) {
+            GroupMemberListView(
+                groupId: vm.groupId,
+                title: vm.displayName(peerId: peerId),
+                onProfileBackToChat: {
+                    leaveAfterMemberList = true
+                    showMemberList = false
+                }
+            )
+        }
         .fullScreenCover(item: Binding(
             get: { profileUserId.map { ProfileTarget(id: $0) } },
             set: { profileUserId = $0?.id }
-        )) { target in
+        ), onDismiss: {
+            if leaveAfterProfile {
+                leaveAfterProfile = false
+                dismiss()
+            }
+        }) { target in
             UserProfileView(userId: target.id)
         }
         .alert("提示", isPresented: Binding(
@@ -293,14 +323,71 @@ struct ChatInfoView: View {
         let shown = Array(vm.members.prefix(11))
         let rowCount = (shown.count + 3) / 4
         return VStack(alignment: .leading, spacing: 10) {
-            HStack {
+            HStack(spacing: 6) {
                 Text("群成员")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(jjtColor(0xF0DFBD))
                 Spacer()
-                Text("共 \(vm.memberCount) 人")
-                    .font(.system(size: 10))
-                    .foregroundStyle(jjtColor(0xB98568))
+                // 人数未拿到前不显示「共 0 人」；get 返回后即可显示，分页返回后以 total 为准
+                Group {
+                    if let count = vm.memberCount {
+                        Text("共 \(count) 人")
+                    } else {
+                        Text("加载中…")
+                    }
+                }
+                .font(.system(size: 10))
+                .foregroundStyle(jjtColor(0xB98568))
+                if let count = vm.memberCount, count > 11 {
+                    Button {
+                        showMemberList = true
+                    } label: {
+                        HStack(spacing: 1) {
+                            Text("查看更多")
+                                .font(.system(size: 10))
+                                .foregroundStyle(Noir.goldLight)
+                            Image(systemName: "chevron.right")
+                                .font(.system(size: 9, weight: .semibold))
+                                .foregroundStyle(Noir.gold.opacity(0.8))
+                        }
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            if vm.members.isEmpty && vm.membersError != nil {
+                VStack(spacing: 6) {
+                    Text("成员加载失败")
+                        .font(.system(size: 11))
+                        .foregroundStyle(jjtColor(0xB98568))
+                    Button {
+                        vm.retryMembers()
+                    } label: {
+                        Text("点击重试")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Noir.goldLight)
+                            .padding(.horizontal, 14)
+                            .padding(.vertical, 6)
+                            .background(Noir.crimsonDeep.opacity(0.35))
+                            .clipShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 6)
+            } else if vm.members.isEmpty && vm.membersLoading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .tint(Noir.gold)
+                        .scaleEffect(0.8)
+                    Text("成员加载中…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(jjtColor(0xB98568))
+                }
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 8)
             }
             if rowCount > 0 {
                 ForEach(0..<rowCount, id: \.self) { row in
@@ -322,6 +409,18 @@ struct ChatInfoView: View {
                 Color.clear.frame(width: memberCellWidth, height: 1)
                 Color.clear.frame(width: memberCellWidth, height: 1)
                 Color.clear.frame(width: memberCellWidth, height: 1)
+            }
+            if let err = vm.membersError, !err.isEmpty, !vm.members.isEmpty {
+                Button {
+                    vm.retryMembers()
+                } label: {
+                    Text("成员刷新失败，点击重试")
+                        .font(.system(size: 10))
+                        .foregroundStyle(Noir.goldLight)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
             }
         }
         .padding(14)
@@ -356,8 +455,11 @@ struct ChatInfoView: View {
         .frame(width: memberCellWidth)
         .contentShape(Rectangle())
         .onTapGesture {
-            // 群友头像 → 对方主页（自己的头像不跳）
-            if member.userId != myId { profileUserId = member.userId }
+            // 群友头像 → 对方主页（自己的头像不跳）；从主页返回直接回群聊
+            if member.userId != myId {
+                leaveAfterProfile = true
+                profileUserId = member.userId
+            }
         }
     }
 
@@ -770,10 +872,12 @@ final class ChatInfoViewModel: ObservableObject {
 
     // ===== 群聊专属 =====
     @Published var members: [GroupMember] = []
-    @Published var memberCount: Int64 = 0
+    @Published var memberCount: Int64?
+    @Published var membersLoading = false
+    @Published var membersError: String?
     @Published var groupId: Int64 = 0
-    /// 我是否群主或管理员（可编辑资料）
-    @Published var canManage = false
+    /// 我在群里的角色（来自 /group/get 的 myRole；老后端为空时仅在已加载成员里兜底）
+    @Published var myRole: Int?
     @Published var isOwner = false
     @Published var coverImage = ""
     @Published var description = ""
@@ -787,6 +891,15 @@ final class ChatInfoViewModel: ObservableObject {
     private(set) var isGroup = false
     private var convId = ""
     private var loadedKey = ""
+    private var memberLoadToken = 0
+
+    /// 我是否群主或管理员（可编辑资料）：优先 myRole；为空时兼容旧服务端在已加载成员里找自己
+    var canManage: Bool {
+        if let role = myRole { return role == 1 || role == 2 }
+        let myId = TokenManager.shared.userId ?? 0
+        let me = members.first { $0.userId == myId }
+        return me?.role == 1 || me?.role == 2
+    }
 
     func load(peerId: String, isGroup: Bool, title: String) {
         let key = "\(isGroup ? "g" : "c")_\(peerId)"
@@ -899,25 +1012,23 @@ final class ChatInfoViewModel: ObservableObject {
     }
 
     private func loadGroup() async {
+        membersLoading = true
+        membersError = nil
         do {
             let g = try await GroupAPI.get(imGroupId: peerId)
             if let status = g.status, status != 0 {
                 error = "该群聊已删除"
                 isLoading = false
+                membersLoading = false
                 return
             }
+            // get 返回先回显群名/封面/人数/角色，不等待成员分页
             applyGroup(g)
-            let ms = (try? await GroupAPI.members(groupId: g.id)) ?? []
-            let enriched = await enrichMembers(ms)
-            let myId = TokenManager.shared.userId ?? 0
-            let me = enriched.first { $0.userId == myId }
-            members = enriched
-            memberCount = Int64(enriched.count)
-            canManage = me?.role == 1 || me?.role == 2
-            isOwner = me?.role == 1 || (g.ownerUserId == myId)
             isLoading = false
+            await loadFirstMembers(groupId: g.id)
         } catch {
             isLoading = false
+            membersLoading = false
             self.error = error.localizedDescription
         }
     }
@@ -927,53 +1038,64 @@ final class ChatInfoViewModel: ObservableObject {
         let cover = g.coverImage?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         avatar = cover.isEmpty ? g.avatar : g.coverImage
         groupId = g.id
-        memberCount = g.memberCount ?? memberCount
+        if let c = g.memberCount { memberCount = c }
+        // 无条件覆盖：响应 myRole 为 nil 时清空旧角色（被移出/撤权后不残留权限）
+        myRole = g.myRole
+        let myId = TokenManager.shared.userId ?? 0
+        isOwner = (g.myRole == 1) || (g.ownerUserId == myId)
         coverImage = g.coverImage ?? ""
         description = g.description ?? ""
         tags = g.tags ?? []
         joinType = g.joinType ?? 0
     }
 
-    /// 邀请群友返回后定向刷新成员列表（不影响正在编辑的群资料表单）
+    /// 邀请群友/群管理返回后刷新人数/角色与成员首屏（保留正在编辑的群资料表单不被覆盖）
     func reloadMembers() {
-        guard groupId > 0 else { return }
+        guard groupId > 0 || !peerId.isEmpty else { return }
         Task {
-            let ms = (try? await GroupAPI.members(groupId: groupId)) ?? []
-            let enriched = await enrichMembers(ms)
-            let myId = TokenManager.shared.userId ?? 0
-            let me = enriched.first { $0.userId == myId }
-            members = enriched
-            memberCount = Int64(enriched.count)
-            canManage = me?.role == 1 || me?.role == 2
-            if me?.role == 1 { isOwner = true }
+            if let g = try? await GroupAPI.get(imGroupId: peerId) {
+                if let c = g.memberCount { memberCount = c }
+                // 无条件覆盖：nil 即清空旧角色，canManage 随之走已加载成员兼容兜底
+                myRole = g.myRole
+                if g.id > 0 { groupId = g.id }
+                let myId = TokenManager.shared.userId ?? 0
+                isOwner = (g.myRole == 1) || (g.ownerUserId == myId)
+            }
+            let gid = groupId
+            if gid > 0 { await loadFirstMembers(groupId: gid) }
         }
     }
 
-    /// 群成员展示增强：成员接口只有昵称/头像，头像框与会员段位来自 /member/user/list，
-    /// 先用本地缓存立即显示，网络返回后覆盖并回写缓存（对齐安卓 enrichMembers）
-    private func enrichMembers(_ members: [GroupMember]) async -> [GroupMember] {
-        let ids = Array(Set(members.map(\.userId).filter { $0 > 0 }))
-        if ids.isEmpty { return members }
-        let cached = UserDisplayCache.getMap(ids)
-        var network: [Int64: CachedDisplay] = [:]
-        if let users = try? await UserAPI.getUserInfoList(ids: ids), !users.isEmpty {
-            let displays = users.map { $0.toCachedDisplay() }
-            UserDisplayCache.putAll(displays)
-            network = Dictionary(displays.map { ($0.id, $0) }, uniquingKeysWith: { _, new in new })
+    /// 群成员首屏：pageSize=12（前 11 人 + 1 条余量），头像框/段位/缩放直接用服务端返回字段，
+    /// 不再调用 /member/user/list；失败写入 membersError 供成员卡重试。
+    private func loadFirstMembers(groupId: Int64) async {
+        memberLoadToken += 1
+        let token = memberLoadToken
+        membersLoading = true
+        membersError = nil
+        do {
+            let page = try await GroupAPI.membersPage(
+                groupId: groupId,
+                pageNo: 1,
+                pageSize: GroupMemberPaging.chatInfoPageSize
+            )
+            guard token == memberLoadToken else { return }
+            members = (page.list ?? []).map(GroupMemberPaging.normalize)
+            if let total = page.total { memberCount = total }
+            membersLoading = false
+        } catch {
+            guard token == memberLoadToken else { return }
+            membersLoading = false
+            membersError = error.localizedDescription
         }
-        var displays = cached
-        for (k, v) in network { displays[k] = v }
-        return members.map { member in
-            guard let d = displays[member.userId] else { return member }
-            var m = member
-            if m.nickname == nil || m.nickname?.isEmpty == true { m.nickname = d.nickname }
-            if m.avatar == nil || m.avatar?.isEmpty == true { m.avatar = d.avatar }
-            m.avatarFrame = d.avatarFrame
-            m.avatarFrameScale = d.avatarFrameScale
-            m.levelName = d.levelName
-            m.levelNum = d.levelNum
-            m.levelColor = d.levelColor
-            return m
+    }
+
+    /// 成员卡加载失败后的重试入口
+    func retryMembers() {
+        if groupId > 0 {
+            Task { await loadFirstMembers(groupId: groupId) }
+        } else if !peerId.isEmpty {
+            Task { await loadGroup() }
         }
     }
 

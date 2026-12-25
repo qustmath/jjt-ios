@@ -252,6 +252,8 @@ struct GroupInfo: Decodable, Identifiable {
     let mutedAll: Bool?
     let joinApproval: Bool?
     let memberCount: Int64?
+    /// 当前登录用户在该群的活跃成员角色：1 群主 / 2 管理员 / 3 普通；非活跃成员/老后端为空
+    let myRole: Int?
     let joined: Bool?
     // 批 2：群资料三件套 + 加入方式 + 建群时间（对齐安卓 GroupInfo）
     let coverImage: String?
@@ -331,6 +333,26 @@ enum GroupAPI {
 
     static func members(groupId: Int64) async throws -> [GroupMember] {
         try await APIClient.shared.get("app-api/im/group/members", query: ["groupId": String(groupId)])
+    }
+
+    /// 群成员分页（服务端一次批量补齐头像框/段位等展示字段，避免客户端逐人补查）。
+    /// `lastId` 非空为游标模式：只取 id > lastId 的活跃成员按 id 升序返回（pageNo 被服务端忽略）；
+    /// 首屏/刷新不传 lastId 走 pageNo/pageSize offset。`total` 始终为活跃成员总数。
+    static func membersPage(
+        groupId: Int64,
+        pageNo: Int = 1,
+        pageSize: Int = 30,
+        lastId: Int64? = nil
+    ) async throws -> PageResult<GroupMember> {
+        var query = [
+            "groupId": String(groupId),
+            "pageNo": String(pageNo),
+            "pageSize": String(pageSize),
+        ]
+        if let lastId {
+            query["lastId"] = String(lastId)
+        }
+        return try await APIClient.shared.get("app-api/im/group/members/page", query: query)
     }
 
     // MARK: - 群资料

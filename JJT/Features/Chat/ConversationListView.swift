@@ -1887,6 +1887,8 @@ final class ConversationListViewModel: ObservableObject {
             return sec > 0 ? "[语音] \(sec)″" : "[语音]"
         case .ELEM_TYPE_VIDEO:
             return "[视频]"
+        case .ELEM_TYPE_GROUP_TIPS:
+            return GroupTipsFormatter.format(tips: msg.groupTipsElem, myId: nil)
         case .ELEM_TYPE_CUSTOM:
             guard let data = msg.customElem?.data,
                   let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],

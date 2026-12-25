@@ -21,13 +21,15 @@ struct ChatMessage: Identifiable {
     var id: String { localId }
     /// IM 消息 ID（去重/历史合并用；本地乐观消息为 nil）
     var msgId: String?
-    let isMine: Bool
-    let senderId: String
+    var isMine: Bool
+    var senderId: String
     var senderName: String = ""
     var senderAvatar: String?
     let text: String
     let timestamp: Int64
     var kind: ChatMsgKind = .text
+    /// 群系统提示消息（腾讯 IM GROUP_TIPS）：聊天页居中灰色展示，不参与头像/气泡/引用/发送者补全
+    var isSystem = false
     // 图片
     var imageUrl: String?
     var imageThumbUrl: String?
@@ -429,6 +431,19 @@ final class ChatViewModel: ObservableObject {
         case .ELEM_TYPE_VIDEO:
             // 视频消息占位（同 Android base("[视频]")）：供查找结果定位/历史占位，不丢消息
             return base("[视频]")
+        case .ELEM_TYPE_GROUP_TIPS:
+            // 群提示消息一律按系统消息处理（tips 为空也兜底，不能落到 [消息]）
+            let text = GroupTipsFormatter.format(tips: msg.groupTipsElem, myId: myId)
+            var m = base(text)
+            m.isSystem = true
+            m.isMine = false
+            m.senderId = ""
+            m.senderName = ""
+            m.senderAvatar = nil
+            m.quoteText = nil
+            m.quoteSenderName = nil
+            m.isAtMe = false
+            return m
         case .ELEM_TYPE_SOUND:
             guard let sound = msg.soundElem else { return base("[语音]") }
             if let mid = msg.msgID, !mid.isEmpty {
@@ -895,7 +910,10 @@ final class ChatViewModel: ObservableObject {
             backfillSoundUrls([msg])
         }
         markRead()
-        Task { await enrichSenders() }
+        // 系统提示没有发送者：不触发发送者资料补全
+        if !chatMsg.isSystem {
+            Task { await enrichSenders() }
+        }
     }
 
     /// 用带 msgId 的正式消息认领本地乐观消息（isMine && msgId==nil && 同文同类）：
@@ -926,7 +944,7 @@ final class ChatViewModel: ObservableObject {
     /// 批量补全发送者头像框/段位（IM 消息只带 faceUrl，走后端批量查）
     private func enrichSenders() async {
         let myId = String(TokenManager.shared.userId ?? 0)
-        let foreignIds = Array(Set(messages.map(\.senderId)
+        let foreignIds = Array(Set(messages.filter { !$0.isSystem }.map(\.senderId)
             .filter { !$0.isEmpty && $0 != myId }
             .compactMap { Int64($0) }))
         // 缓存做底：气泡头像框即时显示（对齐安卓）；网络覆盖 + 回写缓存
@@ -937,8 +955,10 @@ final class ChatViewModel: ObservableObject {
             UserDisplayCache.putAll(users.map { $0.toCachedDisplay() })
             userMap = Dictionary(uniqueKeysWithValues: users.map { ($0.id, $0) })
         }
-        messages = messages.map { m in
-            var m = m
+        messages = messages.map { msg in
+            var m = msg
+            // 系统消息没有发送者：不查 /member/user/list，也不覆写任何字段
+            if m.isSystem { return m }
             if m.isMine {
                 m.senderAvatarFrame = myAvatarFrame
                 m.senderAvatarFrameScale = myAvatarFrameScale
@@ -957,7 +977,7 @@ final class ChatViewModel: ObservableObject {
     /// 用缓存的展示信息先刷一遍气泡（网络返回前的即时帧）
     private func applySenderDisplays(_ map: [Int64: CachedDisplay]) {
         messages = messages.map { m in
-            guard !m.isMine, let uid = Int64(m.senderId), let d = map[uid] else { return m }
+            guard !m.isSystem, !m.isMine, let uid = Int64(m.senderId), let d = map[uid] else { return m }
             var m = m
             m.senderAvatarFrame = d.avatarFrame
             m.senderAvatarFrameScale = d.avatarFrameScale

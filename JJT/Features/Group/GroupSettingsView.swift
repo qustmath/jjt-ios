@@ -16,6 +16,10 @@ struct GroupSettingsView: View {
     @State private var showDissolveConfirm = false
     @State private var showQuitConfirm = false
     @State private var profileUserId: Int64?
+    /// 成员列表底部哨兵上报值（全局 minY + loading 结束后递增的复核 token）
+    @State private var memberFooter = GroupSettingsMemberFooterValue()
+    /// 每次成员分页 loading 结束递增：哨兵重建后即使位置与上一页相同也会触发一次复核
+    @State private var memberFooterToken = 0
 
     var body: some View {
         ZStack {
@@ -36,11 +40,27 @@ struct GroupSettingsView: View {
                         }
                         .padding(.bottom, 40)
                     }
+                    .onPreferenceChange(GroupSettingsMemberFooterKey.self) { value in
+                        memberFooter = value
+                    }
+                    .onChange(of: memberFooter) { _, footer in
+                        // 滚到底部（哨兵进入屏幕）自动加载下一页；失败后由底部「点击重试」手动触发，避免反复请求
+                        autoLoadMoreMembersIfNeeded(footerMinY: footer.minY)
+                    }
                 }
             }
         }
         .jjtPageGestures()
         .onAppear { vm.load(imGroupId: imGroupId) }
+        .onChange(of: vm.memberPaging.loading) { _, loading in
+            if loading {
+                // 加载中哨兵被卸载（页脚切到加载中分支）：重置位置，避免残留上一页 minY
+                memberFooter = GroupSettingsMemberFooterValue()
+            } else {
+                // 加载结束递增 token：哨兵重建后即便 minY 与上一页相同，上报值也会变化并触发复核
+                memberFooterToken += 1
+            }
+        }
         .alert("提示", isPresented: Binding(
             get: { vm.error != nil },
             set: { if !$0 { vm.error = nil } }
@@ -224,7 +244,7 @@ struct GroupSettingsView: View {
                     Task { await vm.tapRequests() }
                 }
             }
-            if vm.showRequests, !vm.requests.isEmpty {
+            if vm.myRole == 1 || vm.myRole == 2, vm.showRequests, !vm.requests.isEmpty {
                 requestsList
             }
             if vm.isOwner {
@@ -323,12 +343,53 @@ struct GroupSettingsView: View {
 
     // MARK: - 成员列表
 
+    /// 哨兵仍在屏幕内且当前允许续页时继续自动加载下一页：
+    /// 加载中/失败态/无更多/无游标不触发（失败后保留底部「点击重试」手动重试，避免反复请求）
+    private func autoLoadMoreMembersIfNeeded(footerMinY y: CGFloat) {
+        guard y <= JJTMetrics.screenHeight else { return }
+        let paging = vm.memberPaging
+        guard paging.hasMore, !paging.loading, paging.error == nil, paging.lastId != nil else { return }
+        vm.loadMoreMembers()
+    }
+
     private var memberSection: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionTitle("群成员（\(vm.members.count)）")
+            sectionTitle("群成员（\(vm.memberTotal)）")
             VStack(spacing: 0) {
-                ForEach(vm.members) { member in
-                    memberRow(member)
+                if vm.members.isEmpty && vm.memberPaging.loading && vm.memberPaging.error == nil {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                            .tint(Noir.gold)
+                            .scaleEffect(0.8)
+                        Text("成员加载中…")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Noir.textDim)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.vertical, 12)
+                } else if vm.members.isEmpty, let err = vm.memberPaging.error, !err.isEmpty {
+                    VStack(spacing: 6) {
+                        Text("成员加载失败：\(err)")
+                            .font(.system(size: 11))
+                            .foregroundStyle(Noir.textDim)
+                            .multilineTextAlignment(.center)
+                        Button { vm.retryLoadMembers() } label: {
+                            Text("重试")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Noir.goldLight)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 5)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+                } else {
+                    ForEach(vm.members) { member in
+                        memberRow(member)
+                    }
+                    memberPagingFooter
                 }
             }
             .padding(.horizontal, 20)
@@ -337,6 +398,73 @@ struct GroupSettingsView: View {
             .clipShape(RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).stroke(Noir.gold.opacity(0.18), lineWidth: 1))
             .padding(.horizontal, 20)
+        }
+    }
+
+    /// 分页页脚：加载中 / 失败重试 / 加载更多 / 没有更多了
+    @ViewBuilder
+    private var memberPagingFooter: some View {
+        VStack(spacing: 0) {
+            if vm.memberPaging.loading {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .tint(Noir.gold)
+                        .scaleEffect(0.8)
+                    Text("加载中…")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Noir.textDim)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            } else if vm.memberPaging.error != nil {
+                Button { vm.retryLoadMembers() } label: {
+                    Text("加载失败，点击重试")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Noir.goldLight)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+            } else if vm.memberPaging.hasMore {
+                Button { vm.loadMoreMembers() } label: {
+                    Text("加载更多")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Noir.goldLight)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                // 底部哨兵：滚到真实底部才自动续页（成员区是非懒加载 VStack，不能用 onAppear）
+                // 上报值带 loading 结束后的复核 token，哨兵重建后即使位置与上一页相同也会触发复核
+                GeometryReader { geo in
+                    Color.clear.preference(
+                        key: GroupSettingsMemberFooterKey.self,
+                        value: GroupSettingsMemberFooterValue(
+                            minY: geo.frame(in: .global).minY,
+                            token: memberFooterToken
+                        )
+                    )
+                }
+                .frame(height: 1)
+            } else if vm.members.isEmpty {
+                Text("暂无成员")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Noir.textDim)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            } else {
+                Text("没有更多了")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Noir.textDim)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
         }
     }
 
@@ -423,11 +551,35 @@ struct GroupSettingsView: View {
                 .foregroundStyle(Noir.goldText)
                 .padding(.top, 20)
                 .padding(.bottom, 12)
-            if vm.inviteFriends.isEmpty {
+            if vm.inviteLoading {
                 Spacer()
-                Text("没有可邀请的好友")
-                    .font(.system(size: 13))
-                    .foregroundStyle(.white.opacity(0.35))
+                ProgressView().tint(Noir.gold)
+                Spacer()
+            } else if vm.inviteFriends.isEmpty {
+                Spacer()
+                if let err = vm.inviteError, !err.isEmpty {
+                    VStack(spacing: 8) {
+                        Text(err)
+                            .font(.system(size: 12))
+                            .foregroundStyle(Noir.crimsonHot)
+                            .multilineTextAlignment(.center)
+                        Button { vm.loadInviteFriends() } label: {
+                            Text("点击重试")
+                                .font(.system(size: 12))
+                                .foregroundStyle(Noir.goldLight)
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 6)
+                                .background(Noir.crimsonDeep.opacity(0.35))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, 20)
+                } else {
+                    Text("没有可邀请的好友")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.35))
+                }
                 Spacer()
             } else {
                 ScrollView {
@@ -439,7 +591,10 @@ struct GroupSettingsView: View {
                     .padding(.horizontal, 16)
                 }
             }
-            Button { vm.submitInvite() } label: {
+            Button {
+                vm.submitInvite()
+                showInvite = false
+            } label: {
                 Text("邀请（已选 \(vm.selectedInviteIds.count) 人）")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(.white)
@@ -501,21 +656,28 @@ struct GroupSettingsView: View {
 final class GroupSettingsViewModel: ObservableObject {
 
     @Published var group: GroupInfo?
-    @Published var members: [GroupMember] = []
+    @Published var memberPaging = GroupMemberPagingState()
+    /// 成员总数（来自分页接口 total / 群详情 memberCount）
+    @Published var memberTotal: Int64 = 0
+    /// 当前登录用户在该群的角色（/group/list 的 myRole；旧后端为空时回退 /group/get）；不再从已加载成员里 find
+    @Published var myRole: Int?
     @Published var notice = ""
     @Published var isOwner = false
     @Published var isLoading = false
     @Published var requests: [GroupRequest] = []
     @Published var showRequests = false
     @Published var inviteFriends: [FollowUser] = []
+    /// 邀请好友候选加载失败提示（失败时 inviteFriends 保持为空，不展示未过滤候选）
+    @Published var inviteError: String?
+    @Published var inviteLoading = false
     @Published var selectedInviteIds: Set<Int64> = []
     @Published var error: String?
     @Published var successMsg: String?
 
-    var myRole: Int {
-        let myId = TokenManager.shared.userId ?? 0
-        return members.first { $0.userId == myId }?.role ?? 0
-    }
+    private var memberLoadToken = 0
+    private var memberResetFailed = false
+
+    var members: [GroupMember] { memberPaging.members }
 
     var pendingRequestCount: Int {
         requests.filter { ($0.handleStatus ?? 0) == 0 }.count
@@ -532,7 +694,17 @@ final class GroupSettingsViewModel: ObservableObject {
                     error = "群不存在"
                     return
                 }
+                // /list 已回填 myRole/memberCount；仅 myRole 为空（兼容旧后端）时才尝试 /get 补 myRole/memberCount，
+                // 兜底结果仍为空则保持 nil（不残留旧角色，普通成员处理）
+                var role = g.myRole
+                var count = g.memberCount
+                if role == nil, let fallback = try? await GroupAPI.get(id: g.id) {
+                    role = fallback.myRole
+                    if count == nil { count = fallback.memberCount }
+                }
                 apply(g)
+                if let role { myRole = role }
+                if let count { memberTotal = count }
                 isLoading = false
                 await loadMembers(g.id)
                 if myRole == 1 || myRole == 2 { await loadRequestsAsync(g.id) }
@@ -547,19 +719,84 @@ final class GroupSettingsViewModel: ObservableObject {
         group = g
         notice = g.notice ?? ""
         isOwner = g.ownerUserId == (TokenManager.shared.userId ?? 0)
+        // 无条件覆盖：响应 myRole 为 nil 时清空旧角色（被移出/撤权后不残留管理员/群主权限）
+        myRole = g.myRole
+        if let count = g.memberCount { memberTotal = count }
     }
 
     private func reload() async {
-        guard let g = group, let imGroupId = g.imGroupId else { return }
-        if let list = try? await GroupAPI.list(),
+        guard let g = group else { return }
+        if let imGroupId = g.imGroupId,
+           let list = try? await GroupAPI.list(),
            let fresh = list.first(where: { $0.imGroupId == imGroupId }) {
             apply(fresh)
+            // /list 未回填 myRole（旧后端或已失去活跃角色）时用 /get 兜底；失败保持 nil（按普通成员处理）
+            if fresh.myRole == nil, let fallback = try? await GroupAPI.get(id: fresh.id) {
+                myRole = fallback.myRole
+                if fresh.memberCount == nil, let count = fallback.memberCount {
+                    memberTotal = count
+                }
+            }
         }
         await loadMembers(g.id)
     }
 
+    /// 群成员首屏：只拉第 1 页（pageSize=30），不再全量拉取所有成员
     private func loadMembers(_ groupId: Int64) async {
-        members = (try? await GroupAPI.members(groupId: groupId)) ?? []
+        await loadMemberPage(groupId: groupId, reset: true)
+    }
+
+    func loadMoreMembers() {
+        guard let g = group else { return }
+        let s = memberPaging
+        if s.loading || !s.hasMore || s.error != nil || s.lastId == nil { return }
+        Task { await loadMemberPage(groupId: g.id, reset: false) }
+    }
+
+    func retryLoadMembers() {
+        guard let g = group, !memberPaging.loading else { return }
+        if !memberPaging.loaded || memberResetFailed {
+            Task { await loadMemberPage(groupId: g.id, reset: true) }
+        } else {
+            Task { await loadMemberPage(groupId: g.id, reset: false) }
+        }
+    }
+
+    /// 分页加载群成员（pageSize=30，游标 lastId）：reset=true 拉第 1 页（不带 lastId）并替换列表，
+    /// false 用当前 lastId 追加下一页；hasMore 由本页原始条数 >= pageSize 判定；
+    /// 失败保留已加载列表/游标，仅记录错误，可重试。
+    private func loadMemberPage(groupId: Int64, reset: Bool) async {
+        let cur = memberPaging
+        if !reset && (cur.loading || cur.lastId == nil || !cur.hasMore) { return }
+        let lastId = reset ? nil : cur.lastId
+        if reset {
+            memberLoadToken += 1
+            memberResetFailed = false
+        }
+        let token = memberLoadToken
+        memberPaging = GroupMemberPaging.beginLoad(cur)
+        do {
+            // 第 1 页不带 lastId（offset 首屏）；游标页 pageNo 传 1（服务端游标模式忽略 pageNo）
+            let page = try await GroupAPI.membersPage(
+                groupId: groupId,
+                pageNo: 1,
+                pageSize: GroupMemberPaging.pageSize,
+                lastId: lastId
+            )
+            guard token == memberLoadToken else { return }
+            memberPaging = GroupMemberPaging.applyPage(
+                memberPaging,
+                page: page,
+                reset: reset,
+                pageSize: GroupMemberPaging.pageSize
+            )
+            memberTotal = memberPaging.total
+            memberResetFailed = false
+        } catch {
+            guard token == memberLoadToken else { return }
+            if reset { memberResetFailed = true }
+            memberPaging = GroupMemberPaging.fail(memberPaging, error: error.localizedDescription)
+        }
     }
 
     func saveNotice() {
@@ -621,8 +858,8 @@ final class GroupSettingsViewModel: ObservableObject {
             do {
                 _ = try await GroupAPI.agreeRequest(requestId: requestId)
                 guard let g = group else { return }
+                await reload()
                 await loadRequestsAsync(g.id)
-                await loadMembers(g.id)
             } catch {
                 self.error = error.localizedDescription
             }
@@ -644,11 +881,40 @@ final class GroupSettingsViewModel: ObservableObject {
     // MARK: - 邀请
 
     func loadInviteFriends() {
+        guard let g = group else {
+            inviteFriends = []
+            inviteError = "群信息未加载，请稍后重试"
+            return
+        }
+        // 先清空旧候选与旧错误，避免成员过滤失败时残留未过滤/过期候选
+        inviteFriends = []
+        inviteError = nil
+        selectedInviteIds = []
+        inviteLoading = true
         Task {
-            let all = (try? await FollowAPI.friends())?.list ?? []
-            let existing = Set(members.map(\.userId))
-            inviteFriends = all.filter { !existing.contains($0.userId) }
-            selectedInviteIds = []
+            // 候选过滤必须用全量活跃成员（旧 /members 全量接口），不能用分页已加载的 members：
+            // 大群只加载了前几页时，未加载页里的已入群成员会被误当作可邀请好友
+            let fullMembers: [GroupMember]
+            do {
+                fullMembers = try await GroupAPI.members(groupId: g.id)
+            } catch {
+                inviteFriends = []
+                inviteError = "群成员加载失败，请重试"
+                inviteLoading = false
+                return
+            }
+            let existingIds = Set(fullMembers.map(\.userId))
+            do {
+                let page = try await FollowAPI.friends()
+                let all = page.list ?? []
+                inviteFriends = all.filter { !existingIds.contains($0.userId) }
+                inviteError = nil
+                inviteLoading = false
+            } catch {
+                inviteFriends = []
+                inviteError = "好友列表加载失败，请重试"
+                inviteLoading = false
+            }
         }
     }
 
@@ -704,5 +970,24 @@ final class GroupSettingsViewModel: ObservableObject {
                 self.error = error.localizedDescription
             }
         }
+    }
+}
+
+// MARK: - 成员列表底部哨兵
+
+/// 群管理页成员列表底部哨兵上报值：
+/// - `minY`：哨兵全局 y（`.greatestFiniteMagnitude` 表示无哨兵/不在屏幕内）
+/// - `token`：每次成员分页 loading 结束递增，保证哨兵重建后即便位置不变也能触发一次复核
+private struct GroupSettingsMemberFooterValue: Equatable {
+    var minY: CGFloat = .greatestFiniteMagnitude
+    var token: Int = 0
+}
+
+/// 群管理页成员列表底部哨兵：仅当滚动到底部（哨兵进入屏幕）才自动加载下一页
+private struct GroupSettingsMemberFooterKey: PreferenceKey {
+    static var defaultValue = GroupSettingsMemberFooterValue()
+    static func reduce(value: inout GroupSettingsMemberFooterValue, nextValue: () -> GroupSettingsMemberFooterValue) {
+        let next = nextValue()
+        if next.minY < value.minY { value = next }
     }
 }

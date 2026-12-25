@@ -625,8 +625,13 @@ struct ChatView: View {
                                 .frame(maxWidth: .infinity)
                                 .padding(.vertical, 8)
                         case .message(let msg):
-                            messageRow(msg)
-                                .id(msg.localId)
+                            if msg.isSystem {
+                                systemNoticeRow(msg)
+                                    .id(msg.localId)
+                            } else {
+                                messageRow(msg)
+                                    .id(msg.localId)
+                            }
                         }
                     }
                     Color.clear.frame(height: 4).id("chat_bottom")
@@ -689,6 +694,18 @@ struct ChatView: View {
         )
         .contentShape(Rectangle())
         .onLongPressGesture { quote = msg }
+    }
+
+    /// 群系统提示：居中灰色小字，无头像/气泡/昵称/引用，不可点击/长按引用
+    private func systemNoticeRow(_ msg: ChatMessage) -> some View {
+        Text(msg.text)
+            .font(.system(size: 11))
+            .foregroundStyle(Color.white.opacity(0.35))
+            .multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, alignment: .center)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .allowsHitTesting(false)
     }
 
     /// 气泡头像（32pt + 头像框 + 段位角标，对齐安卓 SenderAvatar）
